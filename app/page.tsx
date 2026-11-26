@@ -293,10 +293,14 @@ export default function Home() {
                         Sistem Bilgisi
                       </h3>
                       <div className="text-xs text-slate-600 space-y-1.5">
-                        <p className="flex justify-between">
-                          <span>Saatlik Ücret:</span>
+                        <div className="flex justify-between">
+                          <span>Standart Saatlik:</span>
                           <span className="font-bold text-slate-900">Brüt 809,00 ₺</span>
-                        </p>
+                        </div>
+                        <div className="flex justify-between text-amber-700">
+                          <span>Eğitim Seviyesi:</span>
+                          <span className="font-bold">Brüt 404,50 ₺</span>
+                        </div>
                         <p className="text-[10px] text-slate-400 border-t border-indigo-100 pt-1.5">
                           Veriler bulutta saklanır ve profiller arasında izoledir.
                         </p>

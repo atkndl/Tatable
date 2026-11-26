@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { Shift, Branch, ShiftType, Level, ShiftTemplate, ActualSalaryRecord } from "./types";
 import { supabase } from "./supabase";
 import { generateHolidayShifts } from "./holidays";
+import { getHourlyRate } from "./utils";
 
 interface ShiftStore {
     // User State
@@ -66,17 +67,40 @@ export const useShiftStore = create<ShiftStore>((set, get) => ({
         // 1. Fetch Shifts
         const { data: shiftsData } = await supabase.from('shifts').select('*').order('date', { ascending: false });
 
-        const mappedShifts: Shift[] = (shiftsData?.map((s: any) => ({
-            id: s.id,
-            date: s.date,
-            branch: s.branch,
-            level: s.level,
-            type: s.type,
-            hours: Number(s.hours),
-            hourlyRate: Number(s.hourly_rate) || 809, // Map from DB snake_case
-            totalSalary: Number(s.total_salary) || (Number(s.hours) * (Number(s.hourly_rate) || 809)), // Fallback calculation if DB has 0 or null
-            status: s.status || (new Date(s.date) > new Date() ? 'planned' : 'completed') // Default status logic if missing
-        })) as Shift[]) || [];
+        // Update any existing shifts in Supabase where level is "Eğitim" (or branch is "Eğitim") to rate 404.5
+        const needsFix = shiftsData?.filter((s: any) => 
+            (s.level === 'Eğitim' || s.branch === 'Eğitim') && 
+            (Number(s.hourly_rate) !== 404.5 || Number(s.total_salary) !== Number(s.hours) * 404.5)
+        );
+
+        if (needsFix && needsFix.length > 0) {
+            for (const s of needsFix) {
+                const correctedHours = Number(s.hours);
+                await supabase.from('shifts').update({
+                    hourly_rate: 404.5,
+                    total_salary: correctedHours * 404.5
+                }).eq('id', s.id);
+            }
+        }
+
+        const mappedShifts: Shift[] = (shiftsData?.map((s: any) => {
+            const isTraining = s.level === 'Eğitim' || s.branch === 'Eğitim';
+            const rate = isTraining ? 404.5 : (Number(s.hourly_rate) || 809);
+            const hours = Number(s.hours);
+            const totalSalary = isTraining ? (hours * 404.5) : (Number(s.total_salary) || (hours * rate));
+
+            return {
+                id: s.id,
+                date: s.date,
+                branch: s.branch,
+                level: s.level,
+                type: s.type,
+                hours,
+                hourlyRate: rate,
+                totalSalary,
+                status: s.status || (new Date(s.date) > new Date() ? 'planned' : 'completed')
+            };
+        }) as Shift[]) || [];
 
         // 2. Fetch Templates
         const { data: templatesData } = await supabase.from('shift_templates').select('*');
@@ -145,7 +169,7 @@ export const useShiftStore = create<ShiftStore>((set, get) => ({
         const { user } = get();
         if (!user) return;
 
-        const hourlyRate = 809;
+        const hourlyRate = getHourlyRate(shiftData.level, shiftData.branch);
         const totalSalary = shiftData.hours * hourlyRate;
 
         const newShifts: Shift[] = [];
@@ -245,22 +269,21 @@ export const useShiftStore = create<ShiftStore>((set, get) => ({
         const oldShift = shifts.find(s => s.id === id);
         if (!oldShift) return;
 
+        const targetLevel = shiftData.level || oldShift.level;
+        const targetBranch = shiftData.branch || oldShift.branch;
+        const hours = shiftData.hours !== undefined ? Number(shiftData.hours) : oldShift.hours;
+        const hourlyRate = getHourlyRate(targetLevel, targetBranch);
+        const totalSalary = hours * hourlyRate;
+
         // Optimistic
         set((state) => ({
             shifts: state.shifts.map((s) => {
                 if (s.id !== id) return s;
-                const hours = shiftData.hours || s.hours;
-                const hourlyRate = 809;
-                const totalSalary = hours * hourlyRate;
                 return { ...s, ...shiftData, hourlyRate, totalSalary };
             })
         }));
 
         // DB Update
-        const hours = shiftData.hours || oldShift.hours;
-        const hourlyRate = 809;
-        const totalSalary = hours * hourlyRate;
-
         const { error } = await supabase.from('shifts').update({
             ...shiftData,
             hourly_rate: hourlyRate,
