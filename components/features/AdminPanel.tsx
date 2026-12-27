@@ -1,12 +1,14 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import { supabase } from "@/lib/supabase";
 import { useShiftStore } from "@/lib/store";
 import {
     isAdminUser,
     QuickProfile,
     RegisteredMember,
+    UsageEvent,
+    UsageEventType,
     PROFILE_COLOR_OPTIONS,
     DEFAULT_QUICK_PROFILES,
 } from "@/lib/admin";
@@ -30,14 +32,110 @@ import {
     AlertTriangle,
     Sparkles,
     PlusCircle,
+    Activity,
+    BarChart3,
+    Database,
+    LogIn,
+    Clock,
+    Award,
+    BookOpen,
+    CalendarPlus,
+    Wallet,
+    LayoutTemplate,
 } from "lucide-react";
+import {
+    ResponsiveContainer,
+    BarChart,
+    Bar,
+    XAxis,
+    YAxis,
+    Tooltip,
+    CartesianGrid,
+    Legend,
+} from "recharts";
 import { cn } from "@/lib/utils";
+
+type AdminSection = "stats" | "profiles" | "members";
+type MemberSortKey = "activity" | "logins" | "data" | "recent" | "joined";
+
+const EVENT_LABELS: Record<
+    UsageEventType,
+    { label: string; badge: string; icon: typeof LogIn }
+> = {
+    login: {
+        label: "Sisteme giriş yaptı",
+        badge: "bg-indigo-50 text-indigo-700 border-indigo-200",
+        icon: LogIn,
+    },
+    visit: {
+        label: "Uygulamayı ziyaret etti",
+        badge: "bg-sky-50 text-sky-700 border-sky-200",
+        icon: Activity,
+    },
+    shift_added: {
+        label: "Yeni mesai kaydı girdi",
+        badge: "bg-emerald-50 text-emerald-700 border-emerald-200",
+        icon: CalendarPlus,
+    },
+    shift_deleted: {
+        label: "Mesai kaydı sildi",
+        badge: "bg-rose-50 text-rose-700 border-rose-200",
+        icon: Trash2,
+    },
+    template_added: {
+        label: "Mesai taslağı kaydetti",
+        badge: "bg-amber-50 text-amber-700 border-amber-200",
+        icon: LayoutTemplate,
+    },
+    salary_updated: {
+        label: "Aylık maaş kaydını güncelledi",
+        badge: "bg-violet-50 text-violet-700 border-violet-200",
+        icon: Wallet,
+    },
+    lesson_plans_view: {
+        label: "Ders planlarını görüntüledi",
+        badge: "bg-teal-50 text-teal-700 border-teal-200",
+        icon: BookOpen,
+    },
+};
+
+function formatDateTime(iso?: string | null) {
+    if (!iso) return "—";
+    try {
+        return new Date(iso).toLocaleString("tr-TR", {
+            day: "2-digit",
+            month: "short",
+            year: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+        });
+    } catch {
+        return "—";
+    }
+}
+
+function formatRelativeTime(iso?: string | null) {
+    if (!iso) return "Henüz yok";
+    const diffMs = Date.now() - new Date(iso).getTime();
+    if (diffMs < 0) return "Az önce";
+    const mins = Math.floor(diffMs / 60000);
+    if (mins < 1) return "Az önce";
+    if (mins < 60) return `${mins} dk önce`;
+    const hours = Math.floor(mins / 60);
+    if (hours < 24) return `${hours} sa önce`;
+    const days = Math.floor(hours / 24);
+    if (days < 30) return `${days} gün önce`;
+    const months = Math.floor(days / 30);
+    return `${months} ay önce`;
+}
 
 export function AdminPanel() {
     const { user } = useShiftStore();
 
+    const [activeSection, setActiveSection] = useState<AdminSection>("stats");
     const [quickProfiles, setQuickProfiles] = useState<QuickProfile[]>([]);
     const [members, setMembers] = useState<RegisteredMember[]>([]);
+    const [events, setEvents] = useState<UsageEvent[]>([]);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [dbReady, setDbReady] = useState(true);
@@ -54,8 +152,10 @@ export function AdminPanel() {
     const [editEmail, setEditEmail] = useState("");
     const [editColor, setEditColor] = useState("bg-indigo-500");
 
-    // Member Search
+    // Filters & Sorting
     const [memberSearch, setMemberSearch] = useState("");
+    const [sortBy, setSortBy] = useState<MemberSortKey>("recent");
+    const [eventFilterUser, setEventFilterUser] = useState<string>("all");
 
     const loadAdminData = useCallback(async () => {
         if (!isAdminUser(user?.email)) return;
@@ -63,7 +163,7 @@ export function AdminPanel() {
         setStatusMessage(null);
 
         try {
-            const [qpRes, memRes] = await Promise.all([
+            const [qpRes, memRes, evtRes] = await Promise.all([
                 supabase
                     .from("quick_profiles")
                     .select("*")
@@ -72,16 +172,21 @@ export function AdminPanel() {
                 supabase
                     .from("user_profiles")
                     .select("*")
-                    .order("created_at", { ascending: false }),
+                    .order("last_active_at", { ascending: false, nullsFirst: false }),
+                supabase
+                    .from("usage_events")
+                    .select("*")
+                    .order("created_at", { ascending: false })
+                    .limit(250),
             ]);
 
             if (qpRes.error || memRes.error) {
                 setDbReady(false);
-                if (!qpRes.error && qpRes.data) {
-                    setQuickProfiles(qpRes.data as QuickProfile[]);
-                } else {
-                    setQuickProfiles(DEFAULT_QUICK_PROFILES);
-                }
+                setQuickProfiles(
+                    !qpRes.error && qpRes.data
+                        ? (qpRes.data as QuickProfile[])
+                        : DEFAULT_QUICK_PROFILES
+                );
                 if (!memRes.error && memRes.data) {
                     setMembers(memRes.data as RegisteredMember[]);
                 }
@@ -89,6 +194,10 @@ export function AdminPanel() {
                 setDbReady(true);
                 setQuickProfiles((qpRes.data as QuickProfile[]) || []);
                 setMembers((memRes.data as RegisteredMember[]) || []);
+            }
+
+            if (!evtRes.error && evtRes.data) {
+                setEvents(evtRes.data as UsageEvent[]);
             }
         } catch {
             setDbReady(false);
@@ -101,6 +210,153 @@ export function AdminPanel() {
     useEffect(() => {
         loadAdminData();
     }, [loadAdminData]);
+
+    // Map email -> display name for activity timeline
+    const nameByEmail = useMemo(() => {
+        const map = new Map<string, string>();
+        quickProfiles.forEach((p) => map.set(p.email.toLowerCase(), p.name));
+        members.forEach((m) => {
+            if (!map.has(m.email.toLowerCase())) {
+                map.set(m.email.toLowerCase(), m.full_name || m.email.split("@")[0]);
+            }
+        });
+        return map;
+    }, [quickProfiles, members]);
+
+    // Aggregate site-wide KPIs (strictly usage counts, zero salary/hour values)
+    const stats = useMemo(() => {
+        const now = Date.now();
+        const sevenDaysAgo = now - 7 * 24 * 60 * 60 * 1000;
+        const thirtyDaysAgo = now - 30 * 24 * 60 * 60 * 1000;
+
+        let totalLogins = 0;
+        let totalVisits = 0;
+        let totalDataEntries = 0;
+        let activeLast7Days = 0;
+        let activeLast30Days = 0;
+        let topMember: RegisteredMember | null = null;
+        let topScore = -1;
+
+        members.forEach((m) => {
+            const logins = m.login_count || 0;
+            const visits = m.visit_count || 0;
+            const dataEntries = (m.shift_count || 0) + (m.template_count || 0) + (m.salary_months_count || 0);
+
+            totalLogins += logins;
+            totalVisits += visits;
+            totalDataEntries += dataEntries;
+
+            const lastSeen = m.last_active_at || m.last_sign_in_at;
+            if (lastSeen) {
+                const ts = new Date(lastSeen).getTime();
+                if (ts >= sevenDaysAgo) activeLast7Days += 1;
+                if (ts >= thirtyDaysAgo) activeLast30Days += 1;
+            }
+
+            const score = logins * 2 + visits + dataEntries;
+            if (score > topScore) {
+                topScore = score;
+                topMember = m;
+            }
+        });
+
+        return {
+            totalMembers: members.length,
+            activeLast7Days,
+            activeLast30Days,
+            totalLogins,
+            totalVisits,
+            totalSessions: totalLogins + totalVisits,
+            totalDataEntries,
+            topMember: topMember as RegisteredMember | null,
+        };
+    }, [members]);
+
+    // Last 14 days daily usage chart data
+    const dailyChartData = useMemo(() => {
+        const days: { dateKey: string; label: string; girisZiyaret: number; veriIslem: number }[] = [];
+        const byKey = new Map<string, { girisZiyaret: number; veriIslem: number }>();
+
+        for (let i = 13; i >= 0; i--) {
+            const d = new Date();
+            d.setHours(0, 0, 0, 0);
+            d.setDate(d.getDate() - i);
+            const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+            const label = d.toLocaleDateString("tr-TR", { day: "2-digit", month: "short" });
+            byKey.set(key, { girisZiyaret: 0, veriIslem: 0 });
+            days.push({ dateKey: key, label, girisZiyaret: 0, veriIslem: 0 });
+        }
+
+        events.forEach((ev) => {
+            const d = new Date(ev.created_at);
+            const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+            const bucket = byKey.get(key);
+            if (!bucket) return;
+            if (ev.event_type === "login" || ev.event_type === "visit" || ev.event_type === "lesson_plans_view") {
+                bucket.girisZiyaret += ev.item_count || 1;
+            } else {
+                bucket.veriIslem += ev.item_count || 1;
+            }
+        });
+
+        return days.map((item) => ({
+            ...item,
+            ...(byKey.get(item.dateKey) || { girisZiyaret: 0, veriIslem: 0 }),
+        }));
+    }, [events]);
+
+    // Per-member comparison chart data
+    const memberChartData = useMemo(() => {
+        return [...members]
+            .map((m) => ({
+                name: (m.full_name || m.email.split("@")[0]).split(" ")[0],
+                fullName: m.full_name || m.email,
+                giris: (m.login_count || 0) + (m.visit_count || 0),
+                veri: (m.shift_count || 0) + (m.template_count || 0) + (m.salary_months_count || 0),
+            }))
+            .sort((a, b) => b.giris + b.veri - (a.giris + a.veri))
+            .slice(0, 10);
+    }, [members]);
+
+    // Sorted & filtered members
+    const sortedMembers = useMemo(() => {
+        const q = memberSearch.trim().toLowerCase();
+        const filtered = members.filter((m) => {
+            if (!q) return true;
+            return (
+                m.email.toLowerCase().includes(q) ||
+                (m.full_name || "").toLowerCase().includes(q)
+            );
+        });
+
+        return filtered.sort((a, b) => {
+            const dataA = (a.shift_count || 0) + (a.template_count || 0) + (a.salary_months_count || 0);
+            const dataB = (b.shift_count || 0) + (b.template_count || 0) + (b.salary_months_count || 0);
+            const sessA = (a.login_count || 0) + (a.visit_count || 0);
+            const sessB = (b.login_count || 0) + (b.visit_count || 0);
+            const lastA = new Date(a.last_active_at || a.last_sign_in_at || a.created_at).getTime();
+            const lastB = new Date(b.last_active_at || b.last_sign_in_at || b.created_at).getTime();
+
+            switch (sortBy) {
+                case "logins":
+                    return sessB - sessA || lastB - lastA;
+                case "data":
+                    return dataB - dataA || lastB - lastA;
+                case "activity":
+                    return sessB + dataB - (sessA + dataA);
+                case "joined":
+                    return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+                case "recent":
+                default:
+                    return lastB - lastA;
+            }
+        });
+    }, [members, memberSearch, sortBy]);
+
+    const filteredEvents = useMemo(() => {
+        if (eventFilterUser === "all") return events.slice(0, 40);
+        return events.filter((e) => e.user_email.toLowerCase() === eventFilterUser).slice(0, 40);
+    }, [events, eventFilterUser]);
 
     // Strict client guard (also enforced by Supabase RLS)
     if (!isAdminUser(user?.email)) {
@@ -266,30 +522,6 @@ export function AdminPanel() {
 
     const quickProfileEmails = new Set(quickProfiles.map((p) => p.email.toLowerCase()));
 
-    const filteredMembers = members.filter((m) => {
-        const q = memberSearch.trim().toLowerCase();
-        if (!q) return true;
-        return (
-            m.email.toLowerCase().includes(q) ||
-            (m.full_name || "").toLowerCase().includes(q)
-        );
-    });
-
-    const formatDate = (iso?: string | null) => {
-        if (!iso) return "—";
-        try {
-            return new Date(iso).toLocaleString("tr-TR", {
-                day: "2-digit",
-                month: "short",
-                year: "numeric",
-                hour: "2-digit",
-                minute: "2-digit",
-            });
-        } catch {
-            return "—";
-        }
-    };
-
     return (
         <div className="space-y-6 animate-fade-in">
             {/* Top Banner */}
@@ -303,18 +535,22 @@ export function AdminPanel() {
                         Yönetim Paneli
                     </h2>
                     <p className="text-xs md:text-sm text-indigo-100">
-                        Giriş ekranındaki hızlı profilleri yönetin ve sisteme kayıtlı üyeleri takip edin.
+                        Site kullanım istatistiklerini, giriş sıklıklarını ve hızlı giriş profillerini yönetin.
                     </p>
                 </div>
 
-                <div className="flex items-center gap-3 shrink-0">
-                    <div className="bg-white/15 backdrop-blur-xs rounded-xl px-4 py-2.5 text-center border border-white/15">
-                        <div className="text-xl font-extrabold">{quickProfiles.length}</div>
-                        <div className="text-[11px] text-indigo-100 font-medium">Hızlı Profil</div>
+                <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
+                    <div className="bg-white/15 backdrop-blur-xs rounded-xl px-3.5 py-2 text-center border border-white/15">
+                        <div className="text-lg font-extrabold">{stats.totalMembers}</div>
+                        <div className="text-[11px] text-indigo-100 font-medium">Üye</div>
                     </div>
-                    <div className="bg-white/15 backdrop-blur-xs rounded-xl px-4 py-2.5 text-center border border-white/15">
-                        <div className="text-xl font-extrabold">{members.length}</div>
-                        <div className="text-[11px] text-indigo-100 font-medium">Kayıtlı Üye</div>
+                    <div className="bg-white/15 backdrop-blur-xs rounded-xl px-3.5 py-2 text-center border border-white/15">
+                        <div className="text-lg font-extrabold">{stats.totalSessions}</div>
+                        <div className="text-[11px] text-indigo-100 font-medium">Giriş / Ziyaret</div>
+                    </div>
+                    <div className="bg-white/15 backdrop-blur-xs rounded-xl px-3.5 py-2 text-center border border-white/15">
+                        <div className="text-lg font-extrabold">{quickProfiles.length}</div>
+                        <div className="text-[11px] text-indigo-100 font-medium">Hızlı Profil</div>
                     </div>
                     <Button
                         type="button"
@@ -323,25 +559,71 @@ export function AdminPanel() {
                         onClick={loadAdminData}
                         disabled={loading}
                         className="bg-white/15 border-white/30 text-white hover:bg-white/25 hover:text-white h-10 px-3"
-                        title="Yenile"
+                        title="Verileri Yenile"
                     >
                         <RefreshCw className={cn("w-4 h-4", loading && "animate-spin")} />
                     </Button>
                 </div>
             </div>
 
-            {/* Supabase Setup Warning if tables aren't created yet */}
+            {/* Internal Section Tabs */}
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div className="inline-flex items-center p-1 rounded-xl border bg-white border-slate-200 shadow-2xs">
+                    <button
+                        type="button"
+                        onClick={() => setActiveSection("stats")}
+                        className={cn(
+                            "flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-all",
+                            activeSection === "stats"
+                                ? "bg-indigo-600 text-white shadow-xs"
+                                : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
+                        )}
+                    >
+                        <BarChart3 className="w-3.5 h-3.5" />
+                        <span>Kullanım İstatistikleri</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setActiveSection("profiles")}
+                        className={cn(
+                            "flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-all",
+                            activeSection === "profiles"
+                                ? "bg-indigo-600 text-white shadow-xs"
+                                : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
+                        )}
+                    >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>Hızlı Giriş Profilleri ({quickProfiles.length})</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setActiveSection("members")}
+                        className={cn(
+                            "flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-all",
+                            activeSection === "members"
+                                ? "bg-indigo-600 text-white shadow-xs"
+                                : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
+                        )}
+                    >
+                        <Users className="w-3.5 h-3.5" />
+                        <span>Kayıtlı Üyeler ({members.length})</span>
+                    </button>
+                </div>
+
+                <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-lg">
+                    <Lock className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span>Özel maaş/saat bilgileri toplanmaz — yalnızca kullanım adetleri gösterilir.</span>
+                </div>
+            </div>
+
+            {/* Supabase Setup Warning if needed */}
             {!dbReady && !loading && (
                 <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 flex items-start gap-3 text-amber-900">
                     <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
                     <div className="text-xs sm:text-sm space-y-1">
-                        <p className="font-bold">Supabase tabloları henüz oluşturulmamış görünüyor.</p>
+                        <p className="font-bold">Supabase tablolarına erişilemedi.</p>
                         <p className="text-amber-800">
-                            Hızlı profilleri kalıcı olarak ekleyip çıkarabilmek ve kayıtlı üyeleri görebilmek için{" "}
-                            <code className="bg-amber-100 px-1.5 py-0.5 rounded font-mono text-xs">
-                                supabase/setup_profiles_and_admin.sql
-                            </code>{" "}
-                            dosyasını Supabase SQL Editor&apos;de çalıştırmanız gerekir.
+                            Lütfen oturumunuzun aktif olduğundan ve Supabase migration kurulumunun tamamlandığından emin olun.
                         </p>
                     </div>
                 </div>
@@ -368,12 +650,383 @@ export function AdminPanel() {
                 </div>
             )}
 
-            {/* Main Grid */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                {/* LEFT COLUMN: Add & Manage Quick Profiles */}
-                <div className="lg:col-span-5 space-y-6">
+            {/* ================================================================= */}
+            {/* TAB 1: KULLANIM İSTATİSTİKLERİ                                    */}
+            {/* ================================================================= */}
+            {activeSection === "stats" && (
+                <div className="space-y-6">
+                    {/* 4 KPI Summary Cards */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                        <Card className="bg-white border-slate-200 shadow-xs">
+                            <CardHeader className="flex flex-row items-center justify-between pb-1 pt-4 px-4">
+                                <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                                    Aktif Üyeler
+                                </CardTitle>
+                                <div className="w-7 h-7 rounded-lg bg-indigo-50 border border-indigo-200 flex items-center justify-center text-indigo-600">
+                                    <Users className="w-4 h-4" />
+                                </div>
+                            </CardHeader>
+                            <CardContent className="px-4 pb-4 pt-1">
+                                <div className="text-2xl font-extrabold text-slate-900">
+                                    {stats.activeLast7Days}{" "}
+                                    <span className="text-sm font-semibold text-slate-400">
+                                        / {stats.totalMembers}
+                                    </span>
+                                </div>
+                                <p className="text-[11px] font-medium text-slate-500 mt-1">
+                                    Son 7 günde aktif • Son 30 gün: <strong>{stats.activeLast30Days}</strong>
+                                </p>
+                            </CardContent>
+                        </Card>
+
+                        <Card className="bg-white border-slate-200 shadow-xs">
+                            <CardHeader className="flex flex-row items-center justify-between pb-1 pt-4 px-4">
+                                <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                                    Giriş & Ziyaret
+                                </CardTitle>
+                                <div className="w-7 h-7 rounded-lg bg-sky-50 border border-sky-200 flex items-center justify-center text-sky-600">
+                                    <LogIn className="w-4 h-4" />
+                                </div>
+                            </CardHeader>
+                            <CardContent className="px-4 pb-4 pt-1">
+                                <div className="text-2xl font-extrabold text-slate-900">
+                                    {stats.totalSessions}
+                                </div>
+                                <p className="text-[11px] font-medium text-slate-500 mt-1">
+                                    <strong>{stats.totalLogins}</strong> giriş • <strong>{stats.totalVisits}</strong> oturum ziyareti
+                                </p>
+                            </CardContent>
+                        </Card>
+
+                        <Card className="bg-white border-slate-200 shadow-xs">
+                            <CardHeader className="flex flex-row items-center justify-between pb-1 pt-4 px-4">
+                                <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                                    Girilen Veri Kaydı
+                                </CardTitle>
+                                <div className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600">
+                                    <Database className="w-4 h-4" />
+                                </div>
+                            </CardHeader>
+                            <CardContent className="px-4 pb-4 pt-1">
+                                <div className="text-2xl font-extrabold text-slate-900">
+                                    {stats.totalDataEntries}{" "}
+                                    <span className="text-sm font-semibold text-slate-400">adet</span>
+                                </div>
+                                <p className="text-[11px] font-medium text-slate-500 mt-1">
+                                    Tüm üyelerin toplam kayıt sayısı (tutar gizli)
+                                </p>
+                            </CardContent>
+                        </Card>
+
+                        <Card className="bg-white border-slate-200 shadow-xs">
+                            <CardHeader className="flex flex-row items-center justify-between pb-1 pt-4 px-4">
+                                <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                                    En Aktif Üye
+                                </CardTitle>
+                                <div className="w-7 h-7 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600">
+                                    <Award className="w-4 h-4" />
+                                </div>
+                            </CardHeader>
+                            <CardContent className="px-4 pb-4 pt-1">
+                                <div className="text-lg font-extrabold text-slate-900 truncate">
+                                    {stats.topMember
+                                        ? stats.topMember.full_name || stats.topMember.email.split("@")[0]
+                                        : "—"}
+                                </div>
+                                <p className="text-[11px] font-medium text-slate-500 mt-1 truncate">
+                                    {stats.topMember
+                                        ? `${(stats.topMember.login_count || 0) + (stats.topMember.visit_count || 0)} giriş/ziyaret • ${(stats.topMember.shift_count || 0) + (stats.topMember.template_count || 0) + (stats.topMember.salary_months_count || 0)} veri`
+                                        : "Henüz veri yok"}
+                                </p>
+                            </CardContent>
+                        </Card>
+                    </div>
+
+                    {/* 2 Charts Row */}
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                        {/* Daily Activity Chart */}
+                        <Card className="bg-white border-slate-200 shadow-xs">
+                            <CardHeader className="pb-2">
+                                <CardTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                                    <Activity className="w-4 h-4 text-indigo-600" />
+                                    Son 14 Günlük Kullanım Hareketliliği
+                                </CardTitle>
+                                <CardDescription className="text-xs text-slate-500">
+                                    Günlük giriş/ziyaret ve veri ekleme/güncelleme adetleri
+                                </CardDescription>
+                            </CardHeader>
+                            <CardContent>
+                                <div className="h-[240px] w-full">
+                                    <ResponsiveContainer width="100%" height="100%">
+                                        <BarChart data={dailyChartData} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
+                                            <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                                            <XAxis dataKey="label" tick={{ fontSize: 10, fill: "#64748b" }} />
+                                            <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: "#64748b" }} />
+                                            <Tooltip
+                                                contentStyle={{
+                                                    backgroundColor: "#ffffff",
+                                                    borderColor: "#e2e8f0",
+                                                    borderRadius: "10px",
+                                                    fontSize: "12px",
+                                                    color: "#0f172a",
+                                                }}
+                                            />
+                                            <Legend wrapperStyle={{ fontSize: "11px" }} />
+                                            <Bar dataKey="girisZiyaret" name="Giriş & Ziyaret" fill="#6366f1" radius={[4, 4, 0, 0]} />
+                                            <Bar dataKey="veriIslem" name="Veri Kaydı" fill="#10b981" radius={[4, 4, 0, 0]} />
+                                        </BarChart>
+                                    </ResponsiveContainer>
+                                </div>
+                            </CardContent>
+                        </Card>
+
+                        {/* Per-Member Engagement Chart */}
+                        <Card className="bg-white border-slate-200 shadow-xs">
+                            <CardHeader className="pb-2">
+                                <CardTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                                    <BarChart3 className="w-4 h-4 text-emerald-600" />
+                                    Üye Bazlı Kullanım Karşılaştırması
+                                </CardTitle>
+                                <CardDescription className="text-xs text-slate-500">
+                                    Kim kaç kez girdi ve toplam kaç adet veri girişi yaptı
+                                </CardDescription>
+                            </CardHeader>
+                            <CardContent>
+                                <div className="h-[240px] w-full">
+                                    <ResponsiveContainer width="100%" height="100%">
+                                        <BarChart data={memberChartData} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
+                                            <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                                            <XAxis dataKey="name" tick={{ fontSize: 11, fill: "#475569" }} />
+                                            <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: "#64748b" }} />
+                                            <Tooltip
+                                                contentStyle={{
+                                                    backgroundColor: "#ffffff",
+                                                    borderColor: "#e2e8f0",
+                                                    borderRadius: "10px",
+                                                    fontSize: "12px",
+                                                    color: "#0f172a",
+                                                }}
+                                                labelFormatter={(_, payload) => payload?.[0]?.payload?.fullName || ""}
+                                            />
+                                            <Legend wrapperStyle={{ fontSize: "11px" }} />
+                                            <Bar dataKey="giris" name="Giriş & Ziyaret" fill="#6366f1" radius={[4, 4, 0, 0]} />
+                                            <Bar dataKey="veri" name="Girilen Kayıt" fill="#10b981" radius={[4, 4, 0, 0]} />
+                                        </BarChart>
+                                    </ResponsiveContainer>
+                                </div>
+                            </CardContent>
+                        </Card>
+                    </div>
+
+                    {/* Detailed Usage Table + Live Activity Timeline */}
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                        {/* Per-User Detailed Usage Table */}
+                        <Card className="lg:col-span-8 bg-white border-slate-200 shadow-xs">
+                            <CardHeader className="pb-3">
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                    <div>
+                                        <CardTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                                            <Users className="w-4 h-4 text-indigo-600" />
+                                            Üye Kullanım Detayları
+                                        </CardTitle>
+                                        <CardDescription className="text-xs text-slate-500 mt-0.5">
+                                            Giriş sayısı, son aktiflik ve toplam kayıt adetleri (tutar ve saatler tamamen gizli)
+                                        </CardDescription>
+                                    </div>
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                        <select
+                                            value={sortBy}
+                                            onChange={(e) => setSortBy(e.target.value as MemberSortKey)}
+                                            className="h-8 text-xs font-semibold rounded-md border border-slate-300 bg-white text-slate-800 px-2 outline-none"
+                                        >
+                                            <option value="recent">Son Aktifliğe Göre</option>
+                                            <option value="activity">Toplam Aktiviteye Göre</option>
+                                            <option value="logins">Giriş Sayısına Göre</option>
+                                            <option value="data">Veri Adedine Göre</option>
+                                            <option value="joined">Kayıt Tarihine Göre</option>
+                                        </select>
+                                        <div className="relative w-44">
+                                            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+                                            <Input
+                                                type="text"
+                                                placeholder="Üye ara..."
+                                                value={memberSearch}
+                                                onChange={(e) => setMemberSearch(e.target.value)}
+                                                className="h-8 pl-8 text-xs bg-white border-slate-300 text-slate-900"
+                                            />
+                                        </div>
+                                    </div>
+                                </div>
+                            </CardHeader>
+                            <CardContent>
+                                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                                    <table className="w-full text-xs text-left">
+                                        <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 font-bold border-b border-slate-200">
+                                            <tr>
+                                                <th className="px-3 py-2.5">Üye</th>
+                                                <th className="px-3 py-2.5 text-center">Giriş</th>
+                                                <th className="px-3 py-2.5 text-center">Ziyaret</th>
+                                                <th className="px-3 py-2.5 text-center">Veri Kaydı</th>
+                                                <th className="px-3 py-2.5 text-right">Son Aktiflik</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-slate-100">
+                                            {loading ? (
+                                                <tr>
+                                                    <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
+                                                        İstatistikler yükleniyor...
+                                                    </td>
+                                                </tr>
+                                            ) : sortedMembers.length === 0 ? (
+                                                <tr>
+                                                    <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
+                                                        Kayıt bulunamadı.
+                                                    </td>
+                                                </tr>
+                                            ) : (
+                                                sortedMembers.map((m) => {
+                                                    const displayName = m.full_name || m.email.split("@")[0];
+                                                    const totalData =
+                                                        (m.shift_count || 0) +
+                                                        (m.template_count || 0) +
+                                                        (m.salary_months_count || 0);
+                                                    const lastSeen = m.last_active_at || m.last_sign_in_at;
+                                                    return (
+                                                        <tr key={m.id} className="hover:bg-slate-50/80 transition-colors">
+                                                            <td className="px-3 py-2.5">
+                                                                <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                                                                    <span>{displayName}</span>
+                                                                    {isAdminUser(m.email) && (
+                                                                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700">
+                                                                            Admin
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                                <div className="text-[11px] text-slate-500">{m.email}</div>
+                                                            </td>
+                                                            <td className="px-3 py-2.5 text-center">
+                                                                <span className="inline-flex items-center justify-center min-w-[28px] px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-bold border border-indigo-200">
+                                                                    {m.login_count || 0}
+                                                                </span>
+                                                            </td>
+                                                            <td className="px-3 py-2.5 text-center">
+                                                                <span className="inline-flex items-center justify-center min-w-[28px] px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 font-bold border border-sky-200">
+                                                                    {m.visit_count || 0}
+                                                                </span>
+                                                            </td>
+                                                            <td className="px-3 py-2.5 text-center">
+                                                                <div className="inline-flex flex-col items-center">
+                                                                    <span className="inline-flex items-center justify-center min-w-[28px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-bold border border-emerald-200">
+                                                                        {totalData}
+                                                                    </span>
+                                                                    <span className="text-[10px] text-slate-400 mt-0.5">
+                                                                        {m.shift_count || 0}m · {m.salary_months_count || 0}a · {m.template_count || 0}t
+                                                                    </span>
+                                                                </div>
+                                                            </td>
+                                                            <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                                                                <div className="font-semibold text-slate-800">
+                                                                    {formatRelativeTime(lastSeen)}
+                                                                </div>
+                                                                <div className="text-[10px] text-slate-400">
+                                                                    {formatDateTime(lastSeen)}
+                                                                </div>
+                                                            </td>
+                                                        </tr>
+                                                    );
+                                                })
+                                            )}
+                                        </tbody>
+                                    </table>
+                                </div>
+                                <p className="text-[10px] text-slate-400 mt-2">
+                                    * Veri Kaydı kırılımı: <strong>m</strong> = mesai kaydı adedi, <strong>a</strong> = maaş girilen ay adedi, <strong>t</strong> = şablon adedi.
+                                </p>
+                            </CardContent>
+                        </Card>
+
+                        {/* Recent Activity Timeline */}
+                        <Card className="lg:col-span-4 bg-white border-slate-200 shadow-xs flex flex-col">
+                            <CardHeader className="pb-3">
+                                <div className="flex items-center justify-between gap-2">
+                                    <CardTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                                        <Clock className="w-4 h-4 text-violet-600" />
+                                        Son Hareketler
+                                    </CardTitle>
+                                    <select
+                                        value={eventFilterUser}
+                                        onChange={(e) => setEventFilterUser(e.target.value)}
+                                        className="h-7 text-[11px] font-semibold rounded-md border border-slate-300 bg-white text-slate-800 px-2 max-w-[140px] outline-none"
+                                    >
+                                        <option value="all">Tüm Üyeler</option>
+                                        {members.map((m) => (
+                                            <option key={m.id} value={m.email.toLowerCase()}>
+                                                {m.full_name || m.email.split("@")[0]}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                                <CardDescription className="text-xs text-slate-500">
+                                    Kim ne zaman girdi veya işlem yaptı
+                                </CardDescription>
+                            </CardHeader>
+                            <CardContent className="flex-1 overflow-y-auto max-h-[420px] space-y-2.5 pr-2">
+                                {loading ? (
+                                    <div className="py-8 text-center text-xs text-slate-400">
+                                        Hareketler yükleniyor...
+                                    </div>
+                                ) : filteredEvents.length === 0 ? (
+                                    <div className="py-8 text-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl">
+                                        Henüz kullanım hareketi kaydedilmemiş.
+                                    </div>
+                                ) : (
+                                    filteredEvents.map((ev) => {
+                                        const meta = EVENT_LABELS[ev.event_type] || EVENT_LABELS.visit;
+                                        const EvIcon = meta.icon;
+                                        const who =
+                                            nameByEmail.get(ev.user_email.toLowerCase()) ||
+                                            ev.user_email.split("@")[0];
+                                        return (
+                                            <div
+                                                key={ev.id}
+                                                className="p-2.5 rounded-xl border border-slate-100 bg-slate-50/70 flex items-start gap-2.5"
+                                            >
+                                                <div
+                                                    className={cn(
+                                                        "w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 mt-0.5",
+                                                        meta.badge
+                                                    )}
+                                                >
+                                                    <EvIcon className="w-3.5 h-3.5" />
+                                                </div>
+                                                <div className="min-w-0 flex-1">
+                                                    <div className="text-xs font-bold text-slate-900 truncate">
+                                                        {who}
+                                                    </div>
+                                                    <div className="text-[11px] text-slate-600">
+                                                        {meta.label}
+                                                    </div>
+                                                    <div className="text-[10px] text-slate-400 mt-0.5">
+                                                        {formatRelativeTime(ev.created_at)} · {formatDateTime(ev.created_at)}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        );
+                                    })
+                                )}
+                            </CardContent>
+                        </Card>
+                    </div>
+                </div>
+            )}
+
+            {/* ================================================================= */}
+            {/* TAB 2: HIZLI GİRİŞ PROFİLLERİ YÖNETİMİ                            */}
+            {/* ================================================================= */}
+            {activeSection === "profiles" && (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                     {/* Add Quick Profile Card */}
-                    <Card className="bg-white border-slate-200 shadow-xs">
+                    <Card className="lg:col-span-5 bg-white border-slate-200 shadow-xs h-fit">
                         <CardHeader className="pb-3">
                             <CardTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
                                 <UserPlus className="w-4 h-4 text-indigo-600" />
@@ -385,7 +1038,6 @@ export function AdminPanel() {
                         </CardHeader>
                         <CardContent>
                             <form onSubmit={handleAddQuickProfile} className="space-y-4">
-                                {/* Live Preview */}
                                 <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
                                     <div
                                         className={cn(
@@ -475,7 +1127,7 @@ export function AdminPanel() {
                     </Card>
 
                     {/* Active Quick Profiles List */}
-                    <Card className="bg-white border-slate-200 shadow-xs">
+                    <Card className="lg:col-span-7 bg-white border-slate-200 shadow-xs">
                         <CardHeader className="pb-3">
                             <CardTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
                                 <Sparkles className="w-4 h-4 text-amber-500" />
@@ -638,133 +1290,141 @@ export function AdminPanel() {
                         </CardContent>
                     </Card>
                 </div>
+            )}
 
-                {/* RIGHT COLUMN: Registered Members Directory */}
-                <div className="lg:col-span-7">
-                    <Card className="bg-white border-slate-200 shadow-xs h-full flex flex-col">
-                        <CardHeader className="pb-3">
-                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                                <div>
-                                    <CardTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
-                                        <Users className="w-4 h-4 text-indigo-600" />
-                                        Kayıtlı Üyeler ({members.length})
-                                    </CardTitle>
-                                    <CardDescription className="text-xs text-slate-500 mt-0.5">
-                                        Sisteme üye olan tüm kullanıcıların e-posta ve katılım bilgileri.
-                                    </CardDescription>
-                                </div>
-
-                                <div className="relative w-full sm:w-56">
-                                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
-                                    <Input
-                                        type="text"
-                                        placeholder="İsim veya e-posta ara..."
-                                        value={memberSearch}
-                                        onChange={(e) => setMemberSearch(e.target.value)}
-                                        className="h-8 pl-8 text-xs bg-white border-slate-300 text-slate-900 placeholder:text-slate-400"
-                                    />
-                                </div>
+            {/* ================================================================= */}
+            {/* TAB 3: KAYITLI ÜYELER DİZİNİ                                      */}
+            {/* ================================================================= */}
+            {activeSection === "members" && (
+                <Card className="bg-white border-slate-200 shadow-xs">
+                    <CardHeader className="pb-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div>
+                                <CardTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+                                    <Users className="w-4 h-4 text-indigo-600" />
+                                    Kayıtlı Üyeler ({members.length})
+                                </CardTitle>
+                                <CardDescription className="text-xs text-slate-500 mt-0.5">
+                                    Sisteme üye olan tüm kullanıcılar ve hızlı giriş ekranı durumları.
+                                </CardDescription>
                             </div>
-                        </CardHeader>
 
-                        <CardContent className="flex-1 flex flex-col justify-between space-y-4">
-                            <div className="overflow-x-auto rounded-xl border border-slate-200">
-                                <table className="w-full text-xs text-left">
-                                    <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 font-bold border-b border-slate-200">
+                            <div className="relative w-full sm:w-64">
+                                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                                <Input
+                                    type="text"
+                                    placeholder="İsim veya e-posta ara..."
+                                    value={memberSearch}
+                                    onChange={(e) => setMemberSearch(e.target.value)}
+                                    className="h-8 pl-8 text-xs bg-white border-slate-300 text-slate-900 placeholder:text-slate-400"
+                                />
+                            </div>
+                        </div>
+                    </CardHeader>
+
+                    <CardContent className="space-y-4">
+                        <div className="overflow-x-auto rounded-xl border border-slate-200">
+                            <table className="w-full text-xs text-left">
+                                <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 font-bold border-b border-slate-200">
+                                    <tr>
+                                        <th className="px-3.5 py-2.5">Üye</th>
+                                        <th className="px-3.5 py-2.5 hidden sm:table-cell">Kayıt Tarihi</th>
+                                        <th className="px-3.5 py-2.5 hidden md:table-cell">Son Giriş</th>
+                                        <th className="px-3.5 py-2.5 text-center">Giriş / Veri</th>
+                                        <th className="px-3.5 py-2.5 text-right">Hızlı Giriş</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100">
+                                    {loading ? (
                                         <tr>
-                                            <th className="px-3.5 py-2.5">Üye</th>
-                                            <th className="px-3.5 py-2.5 hidden sm:table-cell">Kayıt Tarihi</th>
-                                            <th className="px-3.5 py-2.5 hidden md:table-cell">Son Giriş</th>
-                                            <th className="px-3.5 py-2.5 text-right">Hızlı Giriş</th>
+                                            <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
+                                                Üyeler yükleniyor...
+                                            </td>
                                         </tr>
-                                    </thead>
-                                    <tbody className="divide-y divide-slate-100">
-                                        {loading ? (
-                                            <tr>
-                                                <td colSpan={4} className="px-4 py-8 text-center text-slate-400">
-                                                    Üyeler yükleniyor...
-                                                </td>
-                                            </tr>
-                                        ) : filteredMembers.length === 0 ? (
-                                            <tr>
-                                                <td colSpan={4} className="px-4 py-8 text-center text-slate-400">
-                                                    {memberSearch
-                                                        ? "Aramanızla eşleşen üye bulunamadı."
-                                                        : "Henüz kayıtlı üye görünmüyor."}
-                                                </td>
-                                            </tr>
-                                        ) : (
-                                            filteredMembers.map((member) => {
-                                                const inQuickList = quickProfileEmails.has(
-                                                    member.email.toLowerCase()
-                                                );
-                                                const displayName =
-                                                    member.full_name || member.email.split("@")[0];
-                                                return (
-                                                    <tr
-                                                        key={member.id}
-                                                        className="hover:bg-slate-50/80 transition-colors"
-                                                    >
-                                                        <td className="px-3.5 py-3">
-                                                            <div className="font-bold text-slate-900 flex items-center gap-1.5">
-                                                                <span>{displayName}</span>
-                                                                {isAdminUser(member.email) && (
-                                                                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700">
-                                                                        Admin
-                                                                    </span>
-                                                                )}
-                                                            </div>
-                                                            <div className="text-[11px] text-slate-500">
-                                                                {member.email}
-                                                            </div>
-                                                        </td>
-                                                        <td className="px-3.5 py-3 text-slate-600 hidden sm:table-cell whitespace-nowrap">
-                                                            {formatDate(member.created_at)}
-                                                        </td>
-                                                        <td className="px-3.5 py-3 text-slate-600 hidden md:table-cell whitespace-nowrap">
-                                                            {formatDate(member.last_sign_in_at)}
-                                                        </td>
-                                                        <td className="px-3.5 py-3 text-right whitespace-nowrap">
-                                                            {inQuickList ? (
-                                                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-1 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                                                    <Check className="w-3 h-3" />
-                                                                    Listede
+                                    ) : sortedMembers.length === 0 ? (
+                                        <tr>
+                                            <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
+                                                {memberSearch
+                                                    ? "Aramanızla eşleşen üye bulunamadı."
+                                                    : "Henüz kayıtlı üye görünmüyor."}
+                                            </td>
+                                        </tr>
+                                    ) : (
+                                        sortedMembers.map((member) => {
+                                            const inQuickList = quickProfileEmails.has(
+                                                member.email.toLowerCase()
+                                            );
+                                            const displayName =
+                                                member.full_name || member.email.split("@")[0];
+                                            const totalData =
+                                                (member.shift_count || 0) +
+                                                (member.template_count || 0) +
+                                                (member.salary_months_count || 0);
+                                            return (
+                                                <tr
+                                                    key={member.id}
+                                                    className="hover:bg-slate-50/80 transition-colors"
+                                                >
+                                                    <td className="px-3.5 py-3">
+                                                        <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                                                            <span>{displayName}</span>
+                                                            {isAdminUser(member.email) && (
+                                                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700">
+                                                                    Admin
                                                                 </span>
-                                                            ) : (
-                                                                <Button
-                                                                    type="button"
-                                                                    size="sm"
-                                                                    variant="outline"
-                                                                    disabled={saving || !dbReady}
-                                                                    onClick={() =>
-                                                                        handlePromoteMemberToQuickProfile(member)
-                                                                    }
-                                                                    className="h-7 px-2 text-[11px] font-semibold border-indigo-200 text-indigo-700 hover:bg-indigo-50"
-                                                                >
-                                                                    <UserPlus className="w-3 h-3 mr-1" />
-                                                                    Hızlı Girişe Ekle
-                                                                </Button>
                                                             )}
-                                                        </td>
-                                                    </tr>
-                                                );
-                                            })
-                                        )}
-                                    </tbody>
-                                </table>
-                            </div>
-
-                            {/* Privacy Notice Footer */}
-                            <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 flex items-center gap-2.5 text-xs text-emerald-900">
-                                <Lock className="w-4 h-4 text-emerald-600 shrink-0" />
-                                <span>
-                                    <strong>Gizlilik İlkesi:</strong> Burada yalnızca temel üyelik bilgileri listelenir. Üyelerin mesai, saat ve maaş verileri satır bazlı güvenlik (RLS) ile korunur ve hiçbir yönetici tarafından görüntülenemez.
-                                </span>
-                            </div>
-                        </CardContent>
-                    </Card>
-                </div>
-            </div>
+                                                        </div>
+                                                        <div className="text-[11px] text-slate-500">
+                                                            {member.email}
+                                                        </div>
+                                                    </td>
+                                                    <td className="px-3.5 py-3 text-slate-600 hidden sm:table-cell whitespace-nowrap">
+                                                        {formatDateTime(member.created_at)}
+                                                    </td>
+                                                    <td className="px-3.5 py-3 text-slate-600 hidden md:table-cell whitespace-nowrap">
+                                                        {formatDateTime(member.last_sign_in_at)}
+                                                    </td>
+                                                    <td className="px-3.5 py-3 text-center whitespace-nowrap">
+                                                        <span className="font-bold text-indigo-700">
+                                                            {member.login_count || 0}
+                                                        </span>
+                                                        <span className="text-slate-400 mx-1">/</span>
+                                                        <span className="font-bold text-emerald-700">
+                                                            {totalData}
+                                                        </span>
+                                                    </td>
+                                                    <td className="px-3.5 py-3 text-right whitespace-nowrap">
+                                                        {inQuickList ? (
+                                                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-1 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                                                <Check className="w-3 h-3" />
+                                                                Listede
+                                                            </span>
+                                                        ) : (
+                                                            <Button
+                                                                type="button"
+                                                                size="sm"
+                                                                variant="outline"
+                                                                disabled={saving || !dbReady}
+                                                                onClick={() =>
+                                                                    handlePromoteMemberToQuickProfile(member)
+                                                                }
+                                                                className="h-7 px-2 text-[11px] font-semibold border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+                                                            >
+                                                                <UserPlus className="w-3 h-3 mr-1" />
+                                                                Hızlı Girişe Ekle
+                                                            </Button>
+                                                        )}
+                                                    </td>
+                                                </tr>
+                                            );
+                                        })
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+                    </CardContent>
+                </Card>
+            )}
         </div>
     );
 }

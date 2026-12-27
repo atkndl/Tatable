@@ -22,7 +22,7 @@ import { ProfileSettings } from "@/components/features/ProfileSettings";
 import { AnalyticsDashboard } from "@/components/features/AnalyticsDashboard";
 import { SalaryCalculatorView } from "@/components/features/SalaryCalculatorView";
 import { AdminPanel } from "@/components/features/AdminPanel";
-import { isAdminUser, syncCurrentUserProfile } from "@/lib/admin";
+import { isAdminUser, syncCurrentUserProfile, recordUsageEvent } from "@/lib/admin";
 
 export default function Home() {
   const [activeModule, setActiveModule] = useState<'hub' | 'mesai' | 'lesson-plans'>('hub');
@@ -50,6 +50,7 @@ export default function Home() {
       if (session?.user) {
         fetchData();
         syncCurrentUserProfile(session.user);
+        recordUsageEvent(session.user, "visit");
       }
     });
 
@@ -61,6 +62,7 @@ export default function Home() {
       if (session?.user) {
         fetchData();
         syncCurrentUserProfile(session.user);
+        recordUsageEvent(session.user, "visit");
       } else {
         setMesaiTab('monthly');
       }
@@ -99,6 +101,13 @@ export default function Home() {
     "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
     "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"
   ];
+
+  // Track lesson plans views when signed in
+  useEffect(() => {
+    if (activeModule === 'lesson-plans' && user) {
+      recordUsageEvent(user, "lesson_plans_view", 10 * 60 * 1000);
+    }
+  }, [activeModule, user]);
 
   // 1. Hub Portal (Landing Screen)
   if (activeModule === 'hub') {

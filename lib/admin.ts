@@ -21,6 +21,30 @@ export interface RegisteredMember {
     full_name: string | null;
     created_at: string;
     last_sign_in_at: string | null;
+    login_count: number;
+    visit_count: number;
+    shift_count: number;
+    template_count: number;
+    salary_months_count: number;
+    last_active_at: string | null;
+}
+
+export type UsageEventType =
+    | "login"
+    | "visit"
+    | "shift_added"
+    | "shift_deleted"
+    | "template_added"
+    | "salary_updated"
+    | "lesson_plans_view";
+
+export interface UsageEvent {
+    id: string;
+    user_id: string;
+    user_email: string;
+    event_type: UsageEventType;
+    item_count: number;
+    created_at: string;
 }
 
 export const PROFILE_COLOR_OPTIONS = [
@@ -74,19 +98,57 @@ export async function syncCurrentUserProfile(user: {
     const fullName =
         user.user_metadata?.full_name ||
         user.user_metadata?.name ||
-        user.email.split("@")[0];
+        undefined;
 
     try {
-        await supabase.from("user_profiles").upsert(
-            {
-                id: user.id,
-                email: user.email.toLowerCase(),
-                full_name: fullName,
-                last_sign_in_at: user.last_sign_in_at || new Date().toISOString(),
-            },
-            { onConflict: "id" }
-        );
+        const payload: Record<string, unknown> = {
+            id: user.id,
+            email: user.email.toLowerCase(),
+            last_sign_in_at: user.last_sign_in_at || new Date().toISOString(),
+            last_active_at: new Date().toISOString(),
+        };
+        if (fullName) {
+            payload.full_name = fullName;
+        }
+
+        await supabase.from("user_profiles").upsert(payload, { onConflict: "id" });
     } catch {
-        // Non-blocking: ignore if table is not created yet
+        // Non-blocking
+    }
+}
+
+/**
+ * Records a strictly non-sensitive usage event (visit / lesson_plans_view).
+ * Deduplicated per browser session so page reloads don't inflate visit counts.
+ */
+export async function recordUsageEvent(
+    user: { id: string; email?: string | null } | null | undefined,
+    eventType: "visit" | "lesson_plans_view",
+    dedupeWindowMs: number = 30 * 60 * 1000 // 30 minutes per session
+) {
+    if (!user?.id || !user.email) return;
+
+    if (typeof window !== "undefined") {
+        try {
+            const storageKey = `tatable_evt_${eventType}_${user.id}`;
+            const lastLogged = Number(sessionStorage.getItem(storageKey) || "0");
+            if (Date.now() - lastLogged < dedupeWindowMs) {
+                return;
+            }
+            sessionStorage.setItem(storageKey, String(Date.now()));
+        } catch {
+            // Ignore storage errors
+        }
+    }
+
+    try {
+        await supabase.from("usage_events").insert({
+            user_id: user.id,
+            user_email: user.email.toLowerCase(),
+            event_type: eventType,
+            item_count: 1,
+        });
+    } catch {
+        // Non-blocking
     }
 }
