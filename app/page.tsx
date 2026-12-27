@@ -11,7 +11,7 @@ import { LessonPlans } from "@/components/features/LessonPlans";
 import { useShiftStore } from "@/lib/store";
 import { Select } from "@/components/ui/select";
 import { Card, CardContent } from "@/components/ui/card";
-import { Banknote, ChevronLeft, ChevronRight, LogOut, Calculator, ArrowLeft, BookOpen, BarChart3, Calendar } from "lucide-react";
+import { Banknote, ChevronLeft, ChevronRight, LogOut, Calculator, ArrowLeft, BookOpen, BarChart3, Calendar, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import Auth from "@/components/auth/Auth";
 import { supabase } from "@/lib/supabase";
@@ -21,10 +21,12 @@ import { CalendarView } from "@/components/features/CalendarView";
 import { ProfileSettings } from "@/components/features/ProfileSettings";
 import { AnalyticsDashboard } from "@/components/features/AnalyticsDashboard";
 import { SalaryCalculatorView } from "@/components/features/SalaryCalculatorView";
+import { AdminPanel } from "@/components/features/AdminPanel";
+import { isAdminUser, syncCurrentUserProfile } from "@/lib/admin";
 
 export default function Home() {
   const [activeModule, setActiveModule] = useState<'hub' | 'mesai' | 'lesson-plans'>('hub');
-  const [mesaiTab, setMesaiTab] = useState<'monthly' | 'analytics' | 'calculator'>('monthly');
+  const [mesaiTab, setMesaiTab] = useState<'monthly' | 'analytics' | 'calculator' | 'admin'>('monthly');
 
   const {
     filterYear,
@@ -47,6 +49,7 @@ export default function Home() {
       setLoading(false);
       if (session?.user) {
         fetchData();
+        syncCurrentUserProfile(session.user);
       }
     });
 
@@ -57,15 +60,21 @@ export default function Home() {
       setUser(session?.user ?? null);
       if (session?.user) {
         fetchData();
+        syncCurrentUserProfile(session.user);
+      } else {
+        setMesaiTab('monthly');
       }
     });
 
     return () => subscription.unsubscribe();
   }, [setUser, fetchData]);
 
+  const isAdmin = isAdminUser(user?.email);
+
   const handleLogout = async () => {
     await supabase.auth.signOut();
     setUser(null);
+    setMesaiTab('monthly');
   };
 
   const handlePrevMonth = () => {
@@ -218,6 +227,20 @@ export default function Home() {
               <Calculator className="w-3.5 h-3.5" />
               <span>Maaş Hesaplayıcı</span>
             </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setMesaiTab('admin')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-all ${
+                  mesaiTab === 'admin'
+                    ? "bg-violet-600 text-white shadow-2xs"
+                    : "text-violet-700 hover:text-violet-900 hover:bg-violet-50"
+                }`}
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>Yönetim Paneli</span>
+              </button>
+            )}
           </div>
 
           {/* Yalnızca Aylık Takip Seçiliyse: Ay Seçici ("Ekim 2026" ve sağ/sol butonları) */}
@@ -252,7 +275,9 @@ export default function Home() {
 
       {/* 3. ANA İÇERİK ALANI */}
       <main className="flex-1 p-4 md:p-6 max-w-7xl w-full mx-auto space-y-6">
-        {mesaiTab === 'analytics' ? (
+        {mesaiTab === 'admin' && isAdmin ? (
+          <AdminPanel />
+        ) : mesaiTab === 'analytics' ? (
           <AnalyticsDashboard />
         ) : mesaiTab === 'calculator' ? (
           <SalaryCalculatorView />

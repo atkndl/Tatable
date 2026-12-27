@@ -62,8 +62,8 @@ export function ProfileSettings() {
                                 type="password"
                                 value={password}
                                 onChange={(e) => setPassword(e.target.value)}
-                                className="pl-9 bg-white border-slate-200 text-slate-900 placeholder:text-slate-400"
-                                placeholder="******"
+                                className="pl-9 bg-white border-slate-300 text-slate-950 font-medium placeholder:text-slate-400"
+                                placeholder="En az 6 karakter"
                                 minLength={6}
                                 required
                             />

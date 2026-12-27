@@ -283,7 +283,7 @@ export function AddShiftForm() {
                             value={hours}
                             onChange={(e) => setHours(e.target.value)}
                             required
-                            className="bg-white border-slate-200 text-slate-900 placeholder:text-slate-300"
+                            className="bg-white border-slate-300 text-slate-950 font-medium placeholder:text-slate-400"
                         />
                     </div>
 
@@ -320,7 +320,7 @@ export function AddShiftForm() {
                                 placeholder="Taslak adı (örn: Standart Fatih)"
                                 value={templateName}
                                 onChange={(e) => setTemplateName(e.target.value)}
-                                className="bg-slate-50 border-slate-200 text-sm h-8"
+                                className="bg-white border-slate-300 text-slate-900 placeholder:text-slate-400 text-sm h-8"
                                 required={isTemplateMode}
                             />
                         )}
