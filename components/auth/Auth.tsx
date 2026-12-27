@@ -33,6 +33,26 @@ interface AuthProps {
 
 type AuthMode = "profiles" | "password" | "first-setup" | "login" | "register" | "magic";
 
+function maskEmail(rawEmail: string): string {
+    const trimmed = (rawEmail || "").trim();
+    const atIndex = trimmed.indexOf("@");
+    if (atIndex <= 0) return "*****";
+
+    const local = trimmed.slice(0, atIndex);
+    const domain = trimmed.slice(atIndex + 1);
+    const visibleLocal = local.length <= 2 ? local.slice(0, 1) : local.slice(0, 2);
+
+    const lastDot = domain.lastIndexOf(".");
+    if (lastDot > 0) {
+        const domainName = domain.slice(0, lastDot);
+        const tld = domain.slice(lastDot);
+        const visibleDomain = domainName.slice(0, 1);
+        return `${visibleLocal}*****@${visibleDomain}****${tld}`;
+    }
+
+    return `${visibleLocal}*****@*****`;
+}
+
 function PrivacyBanner({ compact = false }: { compact?: boolean }) {
     return (
         <div
@@ -237,7 +257,7 @@ export default function Auth({ onBack }: AuthProps = {}) {
 
             setMessage({
                 type: "success",
-                text: `Tek kullanımlık giriş linki ${targetEmail} adresine gönderildi!`,
+                text: `Tek kullanımlık giriş linki ${selectedProfile ? maskEmail(selectedProfile.email) : targetEmail} adresine gönderildi!`,
             });
         } catch (error: any) {
             setMessage({
@@ -379,8 +399,8 @@ export default function Auth({ onBack }: AuthProps = {}) {
                         <CardTitle className="text-xl font-bold text-slate-900">
                             Merhaba, {selectedProfile.name.split(" ")[0]}
                         </CardTitle>
-                        <CardDescription className="text-slate-500">
-                            {selectedProfile.email}
+                        <CardDescription className="text-slate-500 font-mono text-xs">
+                            {maskEmail(selectedProfile.email)}
                         </CardDescription>
                     </CardHeader>
                     <CardContent className="space-y-4">
@@ -497,7 +517,7 @@ export default function Auth({ onBack }: AuthProps = {}) {
                             İlk Giriş — Şifre Belirle
                         </CardTitle>
                         <CardDescription className="text-slate-500">
-                            <strong>{selectedProfile.name}</strong> ({selectedProfile.email}) için e-posta onayı olmadan hemen şifrenizi oluşturun.
+                            <strong>{selectedProfile.name}</strong> ({maskEmail(selectedProfile.email)}) için e-posta onayı olmadan hemen şifrenizi oluşturun.
                         </CardDescription>
                     </CardHeader>
                     <CardContent className="space-y-4">
@@ -881,10 +901,10 @@ export default function Auth({ onBack }: AuthProps = {}) {
                             </Label>
                             <Input
                                 id="magic-email"
-                                type="email"
+                                type={selectedProfile ? "text" : "email"}
                                 placeholder="ornek@email.com"
                                 className="bg-white border-slate-300 text-slate-950 font-medium placeholder:text-slate-400"
-                                value={selectedProfile ? selectedProfile.email : email}
+                                value={selectedProfile ? maskEmail(selectedProfile.email) : email}
                                 onChange={(e) => setEmail(e.target.value)}
                                 disabled={Boolean(selectedProfile)}
                                 required
