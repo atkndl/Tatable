@@ -129,6 +129,13 @@ function formatRelativeTime(iso?: string | null) {
     return `${months} ay önce`;
 }
 
+function getLatestSeen(m: RegisteredMember): string | null {
+    const a = m.last_active_at ? new Date(m.last_active_at).getTime() : 0;
+    const b = m.last_sign_in_at ? new Date(m.last_sign_in_at).getTime() : 0;
+    if (a === 0 && b === 0) return null;
+    return a >= b ? m.last_active_at : m.last_sign_in_at;
+}
+
 export function AdminPanel() {
     const { user } = useShiftStore();
 
@@ -246,7 +253,7 @@ export function AdminPanel() {
             totalVisits += visits;
             totalDataEntries += dataEntries;
 
-            const lastSeen = m.last_active_at || m.last_sign_in_at;
+            const lastSeen = getLatestSeen(m);
             if (lastSeen) {
                 const ts = new Date(lastSeen).getTime();
                 if (ts >= sevenDaysAgo) activeLast7Days += 1;
@@ -334,8 +341,8 @@ export function AdminPanel() {
             const dataB = (b.shift_count || 0) + (b.template_count || 0) + (b.salary_months_count || 0);
             const sessA = (a.login_count || 0) + (a.visit_count || 0);
             const sessB = (b.login_count || 0) + (b.visit_count || 0);
-            const lastA = new Date(a.last_active_at || a.last_sign_in_at || a.created_at).getTime();
-            const lastB = new Date(b.last_active_at || b.last_sign_in_at || b.created_at).getTime();
+            const lastA = new Date(getLatestSeen(a) || a.created_at).getTime();
+            const lastB = new Date(getLatestSeen(b) || b.created_at).getTime();
 
             switch (sortBy) {
                 case "logins":
@@ -890,7 +897,7 @@ export function AdminPanel() {
                                                         (m.shift_count || 0) +
                                                         (m.template_count || 0) +
                                                         (m.salary_months_count || 0);
-                                                    const lastSeen = m.last_active_at || m.last_sign_in_at;
+                                                    const lastSeen = getLatestSeen(m);
                                                     return (
                                                         <tr key={m.id} className="hover:bg-slate-50/80 transition-colors">
                                                             <td className="px-3 py-2.5">
@@ -1329,8 +1336,8 @@ export function AdminPanel() {
                                     <tr>
                                         <th className="px-3.5 py-2.5">Üye</th>
                                         <th className="px-3.5 py-2.5 hidden sm:table-cell">Kayıt Tarihi</th>
-                                        <th className="px-3.5 py-2.5 hidden md:table-cell">Son Giriş</th>
-                                        <th className="px-3.5 py-2.5 text-center">Giriş / Veri</th>
+                                        <th className="px-3.5 py-2.5 hidden md:table-cell">Son Aktiflik / Giriş</th>
+                                        <th className="px-3.5 py-2.5 text-center">Oturum / Veri</th>
                                         <th className="px-3.5 py-2.5 text-right">Hızlı Giriş</th>
                                     </tr>
                                 </thead>
@@ -1382,14 +1389,19 @@ export function AdminPanel() {
                                                         {formatDateTime(member.created_at)}
                                                     </td>
                                                     <td className="px-3.5 py-3 text-slate-600 hidden md:table-cell whitespace-nowrap">
-                                                        {formatDateTime(member.last_sign_in_at)}
+                                                        <div className="font-semibold text-slate-800">
+                                                            {formatRelativeTime(getLatestSeen(member))}
+                                                        </div>
+                                                        <div className="text-[10px] text-slate-400">
+                                                            {formatDateTime(getLatestSeen(member))}
+                                                        </div>
                                                     </td>
                                                     <td className="px-3.5 py-3 text-center whitespace-nowrap">
-                                                        <span className="font-bold text-indigo-700">
-                                                            {member.login_count || 0}
+                                                        <span className="font-bold text-indigo-700" title="Giriş + Ziyaret">
+                                                            {(member.login_count || 0) + (member.visit_count || 0)}
                                                         </span>
                                                         <span className="text-slate-400 mx-1">/</span>
-                                                        <span className="font-bold text-emerald-700">
+                                                        <span className="font-bold text-emerald-700" title="Toplam Veri Kaydı">
                                                             {totalData}
                                                         </span>
                                                     </td>
