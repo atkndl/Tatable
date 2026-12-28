@@ -53,6 +53,43 @@ function maskEmail(rawEmail: string): string {
     return `${visibleLocal}*****@*****`;
 }
 
+function ProfileAvatar({
+    profile,
+    className,
+}: {
+    profile: QuickProfile;
+    className?: string;
+}) {
+    const [imgFailed, setImgFailed] = useState(false);
+
+    useEffect(() => {
+        setImgFailed(false);
+    }, [profile.avatar_url]);
+
+    const showImage = Boolean(profile.avatar_url) && !imgFailed;
+
+    return (
+        <div
+            className={cn(
+                "rounded-2xl flex items-center justify-center font-bold text-white overflow-hidden",
+                !showImage && (profile.color || "bg-indigo-500"),
+                className
+            )}
+        >
+            {showImage ? (
+                <img
+                    src={profile.avatar_url!}
+                    alt={profile.name}
+                    onError={() => setImgFailed(true)}
+                    className="w-full h-full object-cover"
+                />
+            ) : (
+                profile.name.charAt(0).toUpperCase()
+            )}
+        </div>
+    );
+}
+
 function PrivacyBanner({ compact = false }: { compact?: boolean }) {
     return (
         <div
@@ -309,15 +346,10 @@ export default function Auth({ onBack }: AuthProps = {}) {
                                 onClick={() => handleProfileClick(profile)}
                                 className="group flex flex-col items-center gap-3 w-28 md:w-36 transition-transform hover:scale-105 outline-none"
                             >
-                                <div
-                                    className={cn(
-                                        "w-24 h-24 md:w-32 md:h-32 rounded-2xl flex items-center justify-center text-4xl font-bold text-white shadow-lg transition-all",
-                                        profile.color || "bg-indigo-500",
-                                        "group-hover:ring-4 group-hover:ring-indigo-500/25 group-hover:shadow-xl"
-                                    )}
-                                >
-                                    {profile.name.charAt(0).toUpperCase()}
-                                </div>
+                                <ProfileAvatar
+                                    profile={profile}
+                                    className="w-24 h-24 md:w-32 md:h-32 text-4xl shadow-lg transition-all group-hover:ring-4 group-hover:ring-indigo-500/25 group-hover:shadow-xl"
+                                />
                                 <span className="text-slate-600 group-hover:text-slate-950 text-sm md:text-base font-semibold transition-colors text-center leading-snug">
                                     {profile.name}
                                 </span>
@@ -387,14 +419,10 @@ export default function Auth({ onBack }: AuthProps = {}) {
                             <ArrowLeft className="w-5 h-5" />
                         </Button>
                         <div className="flex justify-center mb-3 mt-2">
-                            <div
-                                className={cn(
-                                    "w-20 h-20 rounded-2xl flex items-center justify-center text-3xl font-bold text-white shadow-md",
-                                    selectedProfile.color
-                                )}
-                            >
-                                {selectedProfile.name.charAt(0).toUpperCase()}
-                            </div>
+                            <ProfileAvatar
+                                profile={selectedProfile}
+                                className="w-20 h-20 text-3xl shadow-md"
+                            />
                         </div>
                         <CardTitle className="text-xl font-bold text-slate-900">
                             Merhaba, {selectedProfile.name.split(" ")[0]}
@@ -504,14 +532,10 @@ export default function Auth({ onBack }: AuthProps = {}) {
                             <ArrowLeft className="w-5 h-5" />
                         </Button>
                         <div className="flex justify-center mb-3 mt-2">
-                            <div
-                                className={cn(
-                                    "w-16 h-16 rounded-2xl flex items-center justify-center text-2xl font-bold text-white shadow-md",
-                                    selectedProfile.color
-                                )}
-                            >
-                                {selectedProfile.name.charAt(0).toUpperCase()}
-                            </div>
+                            <ProfileAvatar
+                                profile={selectedProfile}
+                                className="w-16 h-16 text-2xl shadow-md"
+                            />
                         </div>
                         <CardTitle className="text-xl font-bold text-slate-900">
                             İlk Giriş — Şifre Belirle

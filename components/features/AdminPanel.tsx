@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { supabase } from "@/lib/supabase";
 import { useShiftStore } from "@/lib/store";
 import {
@@ -11,6 +11,8 @@ import {
     UsageEventType,
     PROFILE_COLOR_OPTIONS,
     DEFAULT_QUICK_PROFILES,
+    uploadQuickProfileAvatar,
+    deleteQuickProfileAvatar,
 } from "@/lib/admin";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -42,6 +44,8 @@ import {
     CalendarPlus,
     Wallet,
     LayoutTemplate,
+    Camera,
+    ImageOff,
 } from "lucide-react";
 import {
     ResponsiveContainer,
@@ -152,12 +156,24 @@ export function AdminPanel() {
     const [newName, setNewName] = useState("");
     const [newEmail, setNewEmail] = useState("");
     const [newColor, setNewColor] = useState("bg-indigo-500");
+    const [newAvatarFile, setNewAvatarFile] = useState<File | null>(null);
+    const [newAvatarPreview, setNewAvatarPreview] = useState<string | null>(null);
+    const newAvatarInputRef = useRef<HTMLInputElement | null>(null);
 
     // Inline Edit Quick Profile
     const [editingId, setEditingId] = useState<string | null>(null);
     const [editName, setEditName] = useState("");
     const [editEmail, setEditEmail] = useState("");
     const [editColor, setEditColor] = useState("bg-indigo-500");
+    const [editAvatarUrl, setEditAvatarUrl] = useState<string | null>(null);
+    const [editAvatarFile, setEditAvatarFile] = useState<File | null>(null);
+    const [editAvatarPreview, setEditAvatarPreview] = useState<string | null>(null);
+    const [editRemoveAvatar, setEditRemoveAvatar] = useState(false);
+    const editAvatarInputRef = useRef<HTMLInputElement | null>(null);
+
+    // Quick-upload PP directly from profile row
+    const [quickUploadProfile, setQuickUploadProfile] = useState<QuickProfile | null>(null);
+    const quickUploadInputRef = useRef<HTMLInputElement | null>(null);
 
     // Filters & Sorting
     const [memberSearch, setMemberSearch] = useState("");
@@ -377,6 +393,25 @@ export function AdminPanel() {
         }, 4500);
     };
 
+    const handleNewAvatarSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        if (!file.type.startsWith("image/")) {
+            showNotice("error", "Lütfen yalnızca resim dosyası seçin.");
+            return;
+        }
+        if (newAvatarPreview) URL.revokeObjectURL(newAvatarPreview);
+        setNewAvatarFile(file);
+        setNewAvatarPreview(URL.createObjectURL(file));
+        e.target.value = "";
+    };
+
+    const clearNewAvatar = () => {
+        if (newAvatarPreview) URL.revokeObjectURL(newAvatarPreview);
+        setNewAvatarFile(null);
+        setNewAvatarPreview(null);
+    };
+
     const handleAddQuickProfile = async (e: React.FormEvent) => {
         e.preventDefault();
         const trimmedName = newName.trim();
@@ -385,6 +420,11 @@ export function AdminPanel() {
 
         setSaving(true);
         try {
+            let uploadedAvatarUrl: string | null = null;
+            if (newAvatarFile) {
+                uploadedAvatarUrl = await uploadQuickProfileAvatar(newAvatarFile, trimmedEmail);
+            }
+
             const nextOrder =
                 quickProfiles.length > 0
                     ? Math.max(...quickProfiles.map((p) => p.sort_order || 0)) + 1
@@ -394,10 +434,12 @@ export function AdminPanel() {
                 name: trimmedName,
                 email: trimmedEmail,
                 color: newColor,
+                avatar_url: uploadedAvatarUrl,
                 sort_order: nextOrder,
             });
 
             if (error) {
+                if (uploadedAvatarUrl) await deleteQuickProfileAvatar(uploadedAvatarUrl);
                 if (error.code === "23505") {
                     showNotice("error", "Bu e-posta adresi zaten hızlı giriş listesinde mevcut.");
                 } else {
@@ -409,8 +451,11 @@ export function AdminPanel() {
             setNewName("");
             setNewEmail("");
             setNewColor("bg-indigo-500");
+            clearNewAvatar();
             await loadAdminData();
             showNotice("success", `${trimmedName} hızlı giriş profillerine eklendi.`);
+        } catch (err: any) {
+            showNotice("error", err?.message || "Profil eklenirken bir hata oluştu.");
         } finally {
             setSaving(false);
         }
@@ -448,10 +493,93 @@ export function AdminPanel() {
     };
 
     const startEditing = (profile: QuickProfile) => {
+        if (editAvatarPreview) URL.revokeObjectURL(editAvatarPreview);
         setEditingId(profile.id);
         setEditName(profile.name);
         setEditEmail(profile.email);
         setEditColor(profile.color);
+        setEditAvatarUrl(profile.avatar_url || null);
+        setEditAvatarFile(null);
+        setEditAvatarPreview(null);
+        setEditRemoveAvatar(false);
+    };
+
+    const cancelEditing = () => {
+        if (editAvatarPreview) URL.revokeObjectURL(editAvatarPreview);
+        setEditingId(null);
+        setEditAvatarFile(null);
+        setEditAvatarPreview(null);
+        setEditRemoveAvatar(false);
+    };
+
+    const handleEditAvatarSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        if (!file.type.startsWith("image/")) {
+            showNotice("error", "Lütfen yalnızca resim dosyası seçin.");
+            return;
+        }
+        if (editAvatarPreview) URL.revokeObjectURL(editAvatarPreview);
+        setEditAvatarFile(file);
+        setEditAvatarPreview(URL.createObjectURL(file));
+        setEditRemoveAvatar(false);
+        e.target.value = "";
+    };
+
+    const handleQuickUploadFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        const target = quickUploadProfile;
+        e.target.value = "";
+        setQuickUploadProfile(null);
+        if (!file || !target) return;
+
+        setSaving(true);
+        try {
+            const newUrl = await uploadQuickProfileAvatar(file, target.email);
+            const { error } = await supabase
+                .from("quick_profiles")
+                .update({ avatar_url: newUrl })
+                .eq("id", target.id);
+
+            if (error) {
+                await deleteQuickProfileAvatar(newUrl);
+                showNotice("error", `Fotoğraf kaydedilemedi: ${error.message}`);
+                return;
+            }
+
+            if (target.avatar_url) {
+                await deleteQuickProfileAvatar(target.avatar_url);
+            }
+            await loadAdminData();
+            showNotice("success", `${target.name} için profil fotoğrafı güncellendi.`);
+        } catch (err: any) {
+            showNotice("error", err?.message || "Fotoğraf yüklenemedi.");
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const handleQuickRemoveAvatar = async (profile: QuickProfile) => {
+        if (!profile.avatar_url) return;
+        setSaving(true);
+        try {
+            const oldUrl = profile.avatar_url;
+            const { error } = await supabase
+                .from("quick_profiles")
+                .update({ avatar_url: null })
+                .eq("id", profile.id);
+
+            if (error) {
+                showNotice("error", `Fotoğraf kaldırılamadı: ${error.message}`);
+                return;
+            }
+
+            await deleteQuickProfileAvatar(oldUrl);
+            await loadAdminData();
+            showNotice("success", `${profile.name} fotoğrafı kaldırıldı, renk ve harf görünümüne dönüldü.`);
+        } finally {
+            setSaving(false);
+        }
     };
 
     const handleSaveEdit = async (id: string) => {
@@ -461,23 +589,40 @@ export function AdminPanel() {
 
         setSaving(true);
         try {
+            const previousAvatarUrl = editAvatarUrl;
+            let finalAvatarUrl: string | null = editRemoveAvatar ? null : editAvatarUrl;
+
+            if (editAvatarFile) {
+                finalAvatarUrl = await uploadQuickProfileAvatar(editAvatarFile, trimmedEmail);
+            }
+
             const { error } = await supabase
                 .from("quick_profiles")
                 .update({
                     name: trimmedName,
                     email: trimmedEmail,
                     color: editColor,
+                    avatar_url: finalAvatarUrl,
                 })
                 .eq("id", id);
 
             if (error) {
+                if (editAvatarFile && finalAvatarUrl) {
+                    await deleteQuickProfileAvatar(finalAvatarUrl);
+                }
                 showNotice("error", `Güncellenemedi: ${error.message}`);
                 return;
             }
 
-            setEditingId(null);
+            if (previousAvatarUrl && (editRemoveAvatar || editAvatarFile)) {
+                await deleteQuickProfileAvatar(previousAvatarUrl);
+            }
+
+            cancelEditing();
             await loadAdminData();
             showNotice("success", "Profil güncellendi.");
+        } catch (err: any) {
+            showNotice("error", err?.message || "Profil güncellenirken bir hata oluştu.");
         } finally {
             setSaving(false);
         }
@@ -494,6 +639,10 @@ export function AdminPanel() {
             if (error) {
                 showNotice("error", `Kaldırılamadı: ${error.message}`);
                 return;
+            }
+
+            if (profile.avatar_url) {
+                await deleteQuickProfileAvatar(profile.avatar_url);
             }
 
             await loadAdminData();
@@ -1045,21 +1194,64 @@ export function AdminPanel() {
                         </CardHeader>
                         <CardContent>
                             <form onSubmit={handleAddQuickProfile} className="space-y-4">
-                                <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
-                                    <div
-                                        className={cn(
-                                            "w-12 h-12 rounded-lg flex items-center justify-center text-xl font-bold text-white shadow-sm shrink-0",
-                                            newColor
-                                        )}
-                                    >
-                                        {(newName.trim() || "?").charAt(0).toUpperCase()}
-                                    </div>
-                                    <div className="min-w-0">
-                                        <div className="text-sm font-bold text-slate-900 truncate">
-                                            {newName.trim() || "Profil Adı Önizleme"}
+                                {/* Hidden File Input for New Profile PP */}
+                                <input
+                                    ref={newAvatarInputRef}
+                                    type="file"
+                                    accept="image/*"
+                                    className="hidden"
+                                    onChange={handleNewAvatarSelect}
+                                />
+
+                                <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
+                                    <div className="flex items-center gap-3 min-w-0">
+                                        <div
+                                            className={cn(
+                                                "w-14 h-14 rounded-xl flex items-center justify-center text-xl font-bold text-white shadow-sm shrink-0 overflow-hidden",
+                                                !newAvatarPreview && newColor
+                                            )}
+                                        >
+                                            {newAvatarPreview ? (
+                                                <img
+                                                    src={newAvatarPreview}
+                                                    alt="PP Önizleme"
+                                                    className="w-full h-full object-cover"
+                                                />
+                                            ) : (
+                                                (newName.trim() || "?").charAt(0).toUpperCase()
+                                            )}
                                         </div>
-                                        <div className="text-xs text-slate-500 truncate">
-                                            {newEmail.trim() || "ornek@email.com"}
+                                        <div className="min-w-0">
+                                            <div className="text-sm font-bold text-slate-900 truncate">
+                                                {newName.trim() || "Profil Adı Önizleme"}
+                                            </div>
+                                            <div className="text-xs text-slate-500 truncate">
+                                                {newEmail.trim() || "ornek@email.com"}
+                                            </div>
+                                            <div className="flex items-center gap-1.5 mt-1.5">
+                                                <Button
+                                                    type="button"
+                                                    variant="outline"
+                                                    size="sm"
+                                                    onClick={() => newAvatarInputRef.current?.click()}
+                                                    className="h-6 px-2 text-[11px] font-semibold bg-white border-slate-300 text-slate-700 hover:bg-slate-100"
+                                                >
+                                                    <Camera className="w-3 h-3 mr-1 text-indigo-600" />
+                                                    {newAvatarPreview ? "Resmi Değiştir" : "PP Seç"}
+                                                </Button>
+                                                {newAvatarPreview && (
+                                                    <Button
+                                                        type="button"
+                                                        variant="ghost"
+                                                        size="sm"
+                                                        onClick={clearNewAvatar}
+                                                        className="h-6 px-2 text-[11px] font-semibold text-rose-600 hover:bg-rose-50 hover:text-rose-700"
+                                                    >
+                                                        <ImageOff className="w-3 h-3 mr-1" />
+                                                        Kaldır
+                                                    </Button>
+                                                )}
+                                            </div>
                                         </div>
                                     </div>
                                 </div>
@@ -1145,6 +1337,22 @@ export function AdminPanel() {
                             </CardDescription>
                         </CardHeader>
                         <CardContent className="space-y-2.5">
+                            {/* Hidden File Input for Quick PP Upload on Any Profile Row */}
+                            <input
+                                ref={quickUploadInputRef}
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={handleQuickUploadFileChange}
+                            />
+                            <input
+                                ref={editAvatarInputRef}
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={handleEditAvatarSelect}
+                            />
+
                             {loading ? (
                                 <div className="py-8 text-center text-sm text-slate-400">
                                     Yükleniyor...
@@ -1156,13 +1364,65 @@ export function AdminPanel() {
                             ) : (
                                 quickProfiles.map((profile, idx) => {
                                     const isEditing = editingId === profile.id;
+                                    const editDisplayAvatar = editRemoveAvatar
+                                        ? null
+                                        : editAvatarPreview || editAvatarUrl;
                                     return (
                                         <div
                                             key={profile.id}
                                             className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 hover:bg-slate-50 transition-colors"
                                         >
                                             {isEditing ? (
-                                                <div className="space-y-2.5">
+                                                <div className="space-y-3">
+                                                    {/* Edit PP Preview & Controls */}
+                                                    <div className="flex items-center gap-3 p-2.5 rounded-lg bg-white border border-slate-200">
+                                                        <div
+                                                            className={cn(
+                                                                "w-12 h-12 rounded-lg flex items-center justify-center text-lg font-bold text-white shadow-xs shrink-0 overflow-hidden",
+                                                                !editDisplayAvatar && editColor
+                                                            )}
+                                                        >
+                                                            {editDisplayAvatar ? (
+                                                                <img
+                                                                    src={editDisplayAvatar}
+                                                                    alt={editName}
+                                                                    className="w-full h-full object-cover"
+                                                                />
+                                                            ) : (
+                                                                (editName.trim() || "?").charAt(0).toUpperCase()
+                                                            )}
+                                                        </div>
+                                                        <div className="flex flex-wrap items-center gap-1.5">
+                                                            <Button
+                                                                type="button"
+                                                                size="sm"
+                                                                variant="outline"
+                                                                onClick={() => editAvatarInputRef.current?.click()}
+                                                                className="h-7 px-2.5 text-xs font-semibold bg-white border-slate-300 text-slate-700 hover:bg-slate-100"
+                                                            >
+                                                                <Camera className="w-3.5 h-3.5 mr-1 text-indigo-600" />
+                                                                {editDisplayAvatar ? "PP Değiştir" : "PP Fotoğrafı Seç"}
+                                                            </Button>
+                                                            {editDisplayAvatar && (
+                                                                <Button
+                                                                    type="button"
+                                                                    size="sm"
+                                                                    variant="ghost"
+                                                                    onClick={() => {
+                                                                        if (editAvatarPreview) URL.revokeObjectURL(editAvatarPreview);
+                                                                        setEditAvatarFile(null);
+                                                                        setEditAvatarPreview(null);
+                                                                        setEditRemoveAvatar(true);
+                                                                    }}
+                                                                    className="h-7 px-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 hover:text-rose-700"
+                                                                >
+                                                                    <ImageOff className="w-3.5 h-3.5 mr-1" />
+                                                                    Resmi Kaldır
+                                                                </Button>
+                                                            )}
+                                                        </div>
+                                                    </div>
+
                                                     <Input
                                                         value={editName}
                                                         onChange={(e) => setEditName(e.target.value)}
@@ -1196,7 +1456,7 @@ export function AdminPanel() {
                                                             type="button"
                                                             size="sm"
                                                             variant="ghost"
-                                                            onClick={() => setEditingId(null)}
+                                                            onClick={cancelEditing}
                                                             className="h-7 px-2 text-xs text-slate-600"
                                                         >
                                                             <X className="w-3.5 h-3.5 mr-1" /> İptal
@@ -1217,11 +1477,19 @@ export function AdminPanel() {
                                                     <div className="flex items-center gap-3 min-w-0">
                                                         <div
                                                             className={cn(
-                                                                "w-10 h-10 rounded-lg flex items-center justify-center text-base font-bold text-white shadow-xs shrink-0",
-                                                                profile.color
+                                                                "w-11 h-11 rounded-xl flex items-center justify-center text-base font-bold text-white shadow-xs shrink-0 overflow-hidden",
+                                                                !profile.avatar_url && profile.color
                                                             )}
                                                         >
-                                                            {profile.name.charAt(0).toUpperCase()}
+                                                            {profile.avatar_url ? (
+                                                                <img
+                                                                    src={profile.avatar_url}
+                                                                    alt={profile.name}
+                                                                    className="w-full h-full object-cover"
+                                                                />
+                                                            ) : (
+                                                                profile.name.charAt(0).toUpperCase()
+                                                            )}
                                                         </div>
                                                         <div className="min-w-0">
                                                             <div className="text-sm font-bold text-slate-900 truncate flex items-center gap-1.5">
@@ -1239,6 +1507,33 @@ export function AdminPanel() {
                                                     </div>
 
                                                     <div className="flex items-center gap-0.5 shrink-0">
+                                                        <Button
+                                                            type="button"
+                                                            variant="ghost"
+                                                            size="icon"
+                                                            disabled={saving || !dbReady}
+                                                            onClick={() => {
+                                                                setQuickUploadProfile(profile);
+                                                                quickUploadInputRef.current?.click();
+                                                            }}
+                                                            className="h-7 w-7 text-indigo-600 hover:bg-indigo-50 hover:text-indigo-700"
+                                                            title={profile.avatar_url ? "PP fotoğrafını değiştir" : "PP fotoğrafı yükle"}
+                                                        >
+                                                            <Camera className="w-3.5 h-3.5" />
+                                                        </Button>
+                                                        {profile.avatar_url && (
+                                                            <Button
+                                                                type="button"
+                                                                variant="ghost"
+                                                                size="icon"
+                                                                disabled={saving || !dbReady}
+                                                                onClick={() => handleQuickRemoveAvatar(profile)}
+                                                                className="h-7 w-7 text-slate-500 hover:bg-rose-50 hover:text-rose-600"
+                                                                title="PP fotoğrafını kaldır (renk ve harfe dön)"
+                                                            >
+                                                                <ImageOff className="w-3.5 h-3.5" />
+                                                            </Button>
+                                                        )}
                                                         <Button
                                                             type="button"
                                                             variant="ghost"
