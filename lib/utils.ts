@@ -22,8 +22,8 @@ export const HOURLY_RATES = {
     Eğitim: 404.5,
 };
 
-export function getHourlyRate(level?: string, branch?: string): number {
-    if (level === "Eğitim" || branch === "Eğitim") {
+export function getHourlyRate(level?: string, branch?: string, type?: string): number {
+    if (level === "Eğitim" || branch === "Eğitim" || type === "Eğitim") {
         return TRAINING_HOURLY_RATE;
     }
     return STANDARD_HOURLY_RATE;

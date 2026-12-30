@@ -107,7 +107,9 @@ export function SummaryCards() {
                 curr.level === "Diğer" ||
                 curr.branch === "Eğitim" ||
                 curr.branch === "Resmi Tatil" ||
-                curr.branch === "Diğer";
+                curr.branch === "Diğer" ||
+                curr.type === "Eğitim" ||
+                curr.type === "Resmi Tatil";
             const isPlanned = curr.status === "planned";
 
             if (isOther) {

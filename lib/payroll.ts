@@ -41,7 +41,9 @@ export function isOtherSpecialShift(shift: Shift): boolean {
         shift.level === "Diğer" ||
         shift.branch === "Eğitim" ||
         shift.branch === "Resmi Tatil" ||
-        shift.branch === "Diğer"
+        shift.branch === "Diğer" ||
+        shift.type === "Eğitim" ||
+        shift.type === "Resmi Tatil"
     );
 }
 

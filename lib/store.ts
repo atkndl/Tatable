@@ -67,9 +67,9 @@ export const useShiftStore = create<ShiftStore>((set, get) => ({
         // 1. Fetch Shifts
         const { data: shiftsData } = await supabase.from('shifts').select('*').order('date', { ascending: false });
 
-        // Update any existing shifts in Supabase where level is "Eğitim" (or branch is "Eğitim") to rate 404.5
+        // Update any existing shifts in Supabase where level, branch, or type is "Eğitim" to rate 404.5
         const needsFix = shiftsData?.filter((s: any) => 
-            (s.level === 'Eğitim' || s.branch === 'Eğitim') && 
+            (s.level === 'Eğitim' || s.branch === 'Eğitim' || s.type === 'Eğitim') && 
             (Number(s.hourly_rate) !== 404.5 || Number(s.total_salary) !== Number(s.hours) * 404.5)
         );
 
@@ -84,7 +84,7 @@ export const useShiftStore = create<ShiftStore>((set, get) => ({
         }
 
         const mappedShifts: Shift[] = (shiftsData?.map((s: any) => {
-            const isTraining = s.level === 'Eğitim' || s.branch === 'Eğitim';
+            const isTraining = s.level === 'Eğitim' || s.branch === 'Eğitim' || s.type === 'Eğitim';
             const rate = isTraining ? 404.5 : (Number(s.hourly_rate) || 809);
             const hours = Number(s.hours);
             const totalSalary = isTraining ? (hours * 404.5) : (Number(s.total_salary) || (hours * rate));
@@ -170,7 +170,7 @@ export const useShiftStore = create<ShiftStore>((set, get) => ({
         const { user } = get();
         if (!user) return;
 
-        const hourlyRate = getHourlyRate(shiftData.level, shiftData.branch);
+        const hourlyRate = getHourlyRate(shiftData.level, shiftData.branch, shiftData.type);
         const totalSalary = shiftData.hours * hourlyRate;
 
         const newShifts: Shift[] = [];
@@ -273,8 +273,9 @@ export const useShiftStore = create<ShiftStore>((set, get) => ({
 
         const targetLevel = shiftData.level || oldShift.level;
         const targetBranch = shiftData.branch || oldShift.branch;
+        const targetType = shiftData.type || oldShift.type;
         const hours = shiftData.hours !== undefined ? Number(shiftData.hours) : oldShift.hours;
-        const hourlyRate = getHourlyRate(targetLevel, targetBranch);
+        const hourlyRate = getHourlyRate(targetLevel, targetBranch, targetType);
         const totalSalary = hours * hourlyRate;
 
         // Optimistic

@@ -384,7 +384,7 @@ export function ShiftList() {
                                                     >
                                                         <option value="Tek">Tek</option>
                                                         <option value="Çift">Çift</option>
-                                                        <option value="Eğitim">Eğitim</option>
+                                                        <option value="Eğitim">Eğitim (404,5 ₺/s)</option>
                                                     </Select>
                                                 </td>
                                                 <td className="px-2 py-4">
