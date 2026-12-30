@@ -9,29 +9,29 @@ import Link from "next/link";
 import { calculateYearlySalary, TAX_CONSTANTS } from "@/lib/tax-utils";
 import { formatCurrency } from "@/lib/utils";
 import { useShiftStore } from "@/lib/store";
+import { computePayrollLedger, getMonthKey } from "@/lib/payroll";
 import { Shift } from "@/lib/types";
 
 export default function SalaryCalculatorPage() {
     const { shifts, actualSalaries, filterYear, setActualSalary } = useShiftStore();
     const currentYear = filterYear || new Date().getFullYear();
 
-    // Compute base monthly grosses prioritizing actualSalaries (Yatan Brüt from DB) over shift calculations
+    // Compute base monthly grosses prioritizing actualSalaries (Yatan Brüt from DB) over payroll ledger (120h cap + carryover + deferrals)
     const computedGrosses = useMemo(() => {
-        const arr = Array(12).fill(0);
-
-        // 1. Calculate shift totals for each month of the current year
-        shifts.forEach((shift) => {
-            const dateStr = shift.date.includes('T') ? shift.date : shift.date + 'T12:00:00';
-            const d = new Date(dateStr);
-            if (d.getFullYear() === currentYear) {
-                const m = d.getMonth();
-                arr[m] += (shift.totalSalary || 0);
-            }
+        const ledger = computePayrollLedger(shifts, {
+            includePlanned: true,
+            separateTraining: false,
+            targetYear: currentYear,
+            targetMonth: 11,
         });
 
-        // 2. Override with actual "Yatan Brüt" from database if entered
+        const arr = Array(12).fill(0);
+
         for (let m = 0; m < 12; m++) {
-            const key = `${currentYear}-${m}`;
+            const key = getMonthKey(currentYear, m);
+            const summary = ledger.get(key);
+            arr[m] = summary?.payableSalary || 0;
+
             const record = actualSalaries[key];
             if (record && record.gross !== undefined && record.gross !== null && record.gross > 0) {
                 arr[m] = record.gross;
@@ -65,15 +65,13 @@ export default function SalaryCalculatorPage() {
     };
 
     const handleResetToShifts = () => {
-        const arr = Array(12).fill(0);
-        shifts.forEach((shift) => {
-            const dateStr = shift.date.includes('T') ? shift.date : shift.date + 'T12:00:00';
-            const d = new Date(dateStr);
-            if (d.getFullYear() === currentYear) {
-                const m = d.getMonth();
-                arr[m] += (shift.totalSalary || 0);
-            }
+        const ledger = computePayrollLedger(shifts, {
+            includePlanned: true,
+            separateTraining: false,
+            targetYear: currentYear,
+            targetMonth: 11,
         });
+        const arr = Array.from({ length: 12 }, (_, m) => ledger.get(getMonthKey(currentYear, m))?.payableSalary || 0);
         setMonthlyGrosses(arr);
         arr.forEach((grossVal, m) => {
             const key = `${currentYear}-${m}`;

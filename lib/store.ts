@@ -98,7 +98,8 @@ export const useShiftStore = create<ShiftStore>((set, get) => ({
                 hours,
                 hourlyRate: rate,
                 totalSalary,
-                status: s.status || (new Date(s.date) > new Date() ? 'planned' : 'completed')
+                status: s.status || (new Date(s.date) > new Date() ? 'planned' : 'completed'),
+                deferToNextMonth: Boolean(s.defer_to_next_month)
             };
         }) as Shift[]) || [];
 
@@ -232,7 +233,8 @@ export const useShiftStore = create<ShiftStore>((set, get) => ({
             hours: s.hours,
             hourly_rate: s.hourlyRate,
             total_salary: s.totalSalary,
-            status: s.status
+            status: s.status,
+            defer_to_next_month: Boolean(s.deferToNextMonth)
         }));
 
         const { data, error } = await supabase.from('shifts').insert(shiftsToInsert).select();
@@ -283,12 +285,22 @@ export const useShiftStore = create<ShiftStore>((set, get) => ({
             })
         }));
 
-        // DB Update
-        const { error } = await supabase.from('shifts').update({
-            ...shiftData,
+        // DB Update (explicit snake_case mapping)
+        const dbPayload: Record<string, unknown> = {
             hourly_rate: hourlyRate,
             total_salary: totalSalary
-        }).eq('id', id);
+        };
+        if (shiftData.date !== undefined) dbPayload.date = shiftData.date;
+        if (shiftData.branch !== undefined) dbPayload.branch = shiftData.branch;
+        if (shiftData.level !== undefined) dbPayload.level = shiftData.level;
+        if (shiftData.type !== undefined) dbPayload.type = shiftData.type;
+        if (shiftData.hours !== undefined) dbPayload.hours = hours;
+        if (shiftData.status !== undefined) dbPayload.status = shiftData.status;
+        if (shiftData.deferToNextMonth !== undefined) {
+            dbPayload.defer_to_next_month = Boolean(shiftData.deferToNextMonth);
+        }
+
+        const { error } = await supabase.from('shifts').update(dbPayload).eq('id', id);
 
         if (!error) {
             if (shiftData.status) {

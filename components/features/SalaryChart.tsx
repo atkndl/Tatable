@@ -18,6 +18,7 @@ import { TrendingUp, CalendarDays } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 import { generateHolidayShifts } from "@/lib/holidays";
+import { computePayrollLedger, getMonthKey } from "@/lib/payroll";
 
 export function SalaryChart() {
     const { shifts, filterYear, filterMonth, includePlanned, includeOfficialHolidays } = useShiftStore();
@@ -31,21 +32,21 @@ export function SalaryChart() {
         }
 
         if (view === "monthly") {
-            // Monthly view logic (Existing)
-            const monthlyData = Array.from({ length: 12 }, (_, i) => ({
-                name: new Date(filterYear, i).toLocaleString('tr-TR', { month: 'short' }),
-                salary: 0,
-                hours: 0,
-            }));
+            // Monthly view logic using payroll ledger (120h cap + cascading carryover + deferred shifts)
+            const ledger = computePayrollLedger(allShifts, {
+                includePlanned,
+                separateTraining: false,
+                targetYear: filterYear,
+                targetMonth: 11,
+            });
 
-            allShifts.forEach(shift => {
-                const dateStr = shift.date.includes('T') ? shift.date : shift.date + 'T12:00:00';
-                const d = new Date(dateStr);
-                if (d.getFullYear() === filterYear) {
-                    if (!includePlanned && shift.status === 'planned') return;
-                    monthlyData[d.getMonth()].salary += shift.totalSalary;
-                    monthlyData[d.getMonth()].hours += shift.hours;
-                }
+            const monthlyData = Array.from({ length: 12 }, (_, i) => {
+                const summary = ledger.get(getMonthKey(filterYear, i));
+                return {
+                    name: new Date(filterYear, i).toLocaleString('tr-TR', { month: 'short' }),
+                    salary: summary?.payableSalary || 0,
+                    hours: summary?.payableHours || 0,
+                };
             });
             return monthlyData;
 

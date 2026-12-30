@@ -21,6 +21,7 @@ export interface Shift {
     totalSalary: number;
     status: 'completed' | 'planned';
     isHoliday?: boolean; // Optional flag for official holidays
+    deferToNextMonth?: boolean; // Defer payroll calculation to next month (e.g. post-25th last-minute shift)
 }
 
 export interface MonthlyStats {

@@ -335,6 +335,10 @@ export default function Home() {
                           <span>Eğitim Seviyesi:</span>
                           <span className="font-bold">Brüt 404,50 ₺</span>
                         </div>
+                        <div className="flex justify-between text-indigo-700">
+                          <span>Aylık Tavan:</span>
+                          <span className="font-bold">120 Saat (Otomatik Devir)</span>
+                        </div>
                         <p className="text-[10px] text-slate-400 border-t border-indigo-100 pt-1.5">
                           Veriler bulutta saklanır ve profiller arasında izoledir.
                         </p>
