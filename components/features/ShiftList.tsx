@@ -11,13 +11,39 @@ import {
     MONTHLY_MAX_HOURS,
 } from "@/lib/payroll";
 import { Button } from "@/components/ui/button";
-import { Trash2, Edit2, Check, X, ArrowRight, CornerDownRight, Layers, Undo2 } from "lucide-react";
+import { Trash2, Edit2, Check, ArrowRight, CornerDownRight, Layers, Undo2 } from "lucide-react";
 import { useState, useMemo } from "react";
-import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
 import { Shift, Branch, Level, ShiftType } from "@/lib/types";
 import { getBranchConfig } from "@/lib/branchColors";
 import { generateHolidayShifts } from "@/lib/holidays";
+
+const BRANCH_OPTIONS: Branch[] = [
+    "Ümraniye",
+    "Küçükçekmece",
+    "Fatih",
+    "Eğitim",
+    "Bakırköy",
+    "Beyoğlu",
+    "Esenler",
+    "Esenyurt",
+    "Güngören",
+    "Tuzla",
+    "Pendik",
+    "Şişli",
+    "Diğer",
+    "Resmi Tatil",
+];
+
+const LEVEL_OPTIONS: Level[] = [
+    "Seviye 1",
+    "Seviye 2",
+    "Seviye 3",
+    "Unity",
+    "Python",
+    "Eğitim",
+    "Diğer",
+    "Resmi Tatil",
+];
 
 export function ShiftList() {
     const {
@@ -33,9 +59,9 @@ export function ShiftList() {
     } = useShiftStore();
 
     const [mode, setMode] = useState<"view" | "edit" | "delete">("view");
-    const [editingId, setEditingId] = useState<string | null>(null);
-    const [editForm, setEditForm] = useState<Partial<Shift>>({});
     const [hidePlanned, setHidePlanned] = useState(false);
+    const [hoursDrafts, setHoursDrafts] = useState<Record<string, string>>({});
+    const [savedId, setSavedId] = useState<string | null>(null);
 
     const nextMonthObj = getNextMonth(filterYear, filterMonth);
     const nextMonthLabel = formatMonthLabel(nextMonthObj.year, nextMonthObj.month);
@@ -76,34 +102,42 @@ export function ShiftList() {
         return currentShifts;
     }, [shifts, filterYear, filterMonth, hidePlanned, includeOfficialHolidays]);
 
-    const handleEditClick = (shift: Shift) => {
-        setEditingId(shift.id);
-        setEditForm(shift);
+    const flashSaved = (id: string) => {
+        setSavedId(id);
+        setTimeout(() => {
+            setSavedId((prev) => (prev === id ? null : prev));
+        }, 1200);
+    };
+
+    const handleInlineUpdate = (id: string, patch: Partial<Omit<Shift, "id" | "totalSalary" | "hourlyRate">>) => {
+        updateShift(id, patch);
+        flashSaved(id);
     };
 
     const handleQuickComplete = (e: React.MouseEvent, shift: Shift) => {
         e.stopPropagation();
-        updateShift(shift.id, { status: "completed" });
+        handleInlineUpdate(shift.id, { status: "completed" });
     };
 
     const handleToggleDefer = (shift: Shift) => {
         if (shift.isHoliday) return;
-        updateShift(shift.id, { deferToNextMonth: !shift.deferToNextMonth });
+        handleInlineUpdate(shift.id, { deferToNextMonth: !shift.deferToNextMonth });
     };
 
-    const handleSave = () => {
-        if (editingId && editForm) {
-            updateShift(editingId, {
-                date: editForm.date,
-                branch: editForm.branch,
-                level: editForm.level,
-                hours: Number(editForm.hours),
-                type: editForm.type,
-                deferToNextMonth: Boolean(editForm.deferToNextMonth),
-            });
-            setEditingId(null);
-            setEditForm({});
+    const handleHoursInputChange = (shift: Shift, raw: string) => {
+        setHoursDrafts((prev) => ({ ...prev, [shift.id]: raw }));
+        const parsed = parseFloat(raw);
+        if (!isNaN(parsed) && parsed > 0) {
+            handleInlineUpdate(shift.id, { hours: parsed });
         }
+    };
+
+    const handleHoursInputBlur = (shift: Shift) => {
+        setHoursDrafts((prev) => {
+            const copy = { ...prev };
+            delete copy[shift.id];
+            return copy;
+        });
     };
 
     const sortedShifts = filteredShifts;
@@ -112,8 +146,11 @@ export function ShiftList() {
         monthSummary.deferredInShifts.length > 0 ||
         monthSummary.absorbedCarryoverSlices.length > 0;
 
+    const inlineSelectClass =
+        "h-8 w-full min-w-[96px] rounded-md border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer";
+
     return (
-        <div className="space-y-4">
+        <div className="space-y-3">
             {/* Mode Toggles */}
             <div className="flex items-center justify-between flex-wrap gap-2">
                 <div className="flex items-center gap-4 flex-wrap">
@@ -123,7 +160,7 @@ export function ShiftList() {
                             id="hidePlanned"
                             checked={hidePlanned}
                             onChange={(e) => setHidePlanned(e.target.checked)}
-                            className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 h-4 w-4"
+                            className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 h-4 w-4 cursor-pointer"
                         />
                         <label htmlFor="hidePlanned" className="text-sm text-slate-600 cursor-pointer select-none font-medium">
                             Planlananları Gizle
@@ -135,7 +172,7 @@ export function ShiftList() {
                             id="includeHolidays"
                             checked={includeOfficialHolidays}
                             onChange={toggleIncludeOfficialHolidays}
-                            className="rounded border-slate-300 text-amber-600 focus:ring-amber-500 h-4 w-4"
+                            className="rounded border-slate-300 text-amber-600 focus:ring-amber-500 h-4 w-4 cursor-pointer"
                         />
                         <label htmlFor="includeHolidays" className="text-sm text-slate-600 cursor-pointer select-none font-medium">
                             Resmi Tatilleri Ekle
@@ -146,45 +183,68 @@ export function ShiftList() {
                     <Button
                         variant={mode === "edit" ? "default" : "outline"}
                         size="sm"
-                        onClick={() => setMode(mode === "edit" ? "view" : "edit")}
+                        onClick={() => {
+                            setHoursDrafts({});
+                            setMode(mode === "edit" ? "view" : "edit");
+                        }}
                         className={
                             mode === "edit"
-                                ? "bg-amber-600 hover:bg-amber-700 text-white"
-                                : "border-slate-200 text-slate-500 hover:text-slate-900"
+                                ? "bg-amber-600 hover:bg-amber-700 text-white font-semibold"
+                                : "border-slate-300 text-slate-700 hover:text-slate-900 bg-white"
                         }
                     >
-                        <Edit2 className="w-4 h-4 mr-2" /> Düzenle
+                        {mode === "edit" ? (
+                            <>
+                                <Check className="w-4 h-4 mr-1.5" /> Düzenlemeyi Bitir
+                            </>
+                        ) : (
+                            <>
+                                <Edit2 className="w-4 h-4 mr-1.5" /> Düzenle
+                            </>
+                        )}
                     </Button>
                     <Button
                         variant={mode === "delete" ? "destructive" : "outline"}
                         size="sm"
-                        onClick={() => setMode(mode === "delete" ? "view" : "delete")}
+                        onClick={() => {
+                            setHoursDrafts({});
+                            setMode(mode === "delete" ? "view" : "delete");
+                        }}
                         className={
                             mode === "delete"
-                                ? "bg-red-600 hover:bg-red-700 text-white"
-                                : "border-slate-200 text-slate-500 hover:text-slate-900"
+                                ? "bg-red-600 hover:bg-red-700 text-white font-semibold"
+                                : "border-slate-300 text-slate-700 hover:text-slate-900 bg-white"
                         }
                     >
-                        <Trash2 className="w-4 h-4 mr-2" /> Sil
+                        <Trash2 className="w-4 h-4 mr-1.5" /> {mode === "delete" ? "Silmeyi Bitir" : "Sil"}
                     </Button>
                 </div>
             </div>
+
+            {/* Active Edit Mode Helper Bar */}
+            {mode === "edit" && (
+                <div className="px-3.5 py-2 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center justify-between gap-2">
+                    <span>
+                        <strong>Düzenleme modu açık:</strong> Tablodaki Tarih, Şube, Seviye, Tip veya Saat alanlarını doğrudan değiştirebilirsiniz — değişiklikler anında kaydedilir.
+                    </span>
+                </div>
+            )}
 
             <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
                 <table className="w-full text-sm text-left text-slate-600">
                     <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                         <tr>
-                            <th className="px-4 py-3 font-semibold">Tarih</th>
-                            <th className="px-4 py-3 font-semibold">Şube</th>
-                            <th className="px-4 py-3 font-semibold">Seviye</th>
-                            <th className="px-4 py-3 font-semibold">Tip</th>
-                            <th className="px-4 py-3 text-right font-semibold">Saat</th>
-                            <th className="px-4 py-3 text-right font-semibold">Kazanç</th>
-                            <th className="px-4 py-3 text-center font-semibold whitespace-nowrap">
+                            <th className="px-3 py-3 font-semibold">Tarih</th>
+                            <th className="px-3 py-3 font-semibold">Şube</th>
+                            <th className="px-3 py-3 font-semibold">Seviye</th>
+                            <th className="px-3 py-3 font-semibold">Tip</th>
+                            <th className="px-3 py-3 text-right font-semibold">Saat</th>
+                            <th className="px-3 py-3 text-right font-semibold">Kazanç</th>
+                            <th className="px-3 py-3 text-center font-semibold whitespace-nowrap">
                                 Sonraki Aya Yansıt
                             </th>
-                            {(mode !== "view" || editingId) && (
-                                <th className="px-4 py-3 text-center font-semibold">İşlem</th>
+                            {mode === "delete" && (
+                                <th className="px-3 py-3 text-center font-semibold">Sil</th>
                             )}
                         </tr>
                     </thead>
@@ -195,7 +255,7 @@ export function ShiftList() {
                                 key={`carryover-${slice.sourceYear}-${slice.sourceMonth}`}
                                 className="border-b border-emerald-200 bg-emerald-50/90 text-emerald-950"
                             >
-                                <td className="px-4 py-3.5 font-bold whitespace-nowrap">
+                                <td className="px-3 py-3.5 font-bold whitespace-nowrap">
                                     <div className="flex items-center gap-1.5 text-emerald-800">
                                         <Layers className="w-4 h-4 shrink-0" />
                                         <span>Geçen Aydan Artan Mesai</span>
@@ -204,31 +264,31 @@ export function ShiftList() {
                                         {slice.sourceLabel} (120s üstü devir)
                                     </div>
                                 </td>
-                                <td className="px-4 py-3.5">
+                                <td className="px-3 py-3.5">
                                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300">
                                         Otomatik Devir
                                     </span>
                                 </td>
-                                <td className="px-4 py-3.5">
+                                <td className="px-3 py-3.5">
                                     <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-bold bg-white text-emerald-700 border border-emerald-200">
                                         120s Sınırı
                                     </span>
                                 </td>
-                                <td className="px-4 py-3.5 text-xs text-emerald-700 font-medium">
+                                <td className="px-3 py-3.5 text-xs text-emerald-700 font-medium">
                                     {formatCurrency(slice.hourlyRate)}/s
                                 </td>
-                                <td className="px-4 py-3.5 text-right font-extrabold text-emerald-700">
+                                <td className="px-3 py-3.5 text-right font-extrabold text-emerald-700">
                                     +{slice.hours}s
                                 </td>
-                                <td className="px-4 py-3.5 text-right font-extrabold text-emerald-900">
+                                <td className="px-3 py-3.5 text-right font-extrabold text-emerald-900">
                                     +{formatCurrency(slice.salary)}
                                 </td>
-                                <td className="px-4 py-3.5 text-center">
+                                <td className="px-3 py-3.5 text-center">
                                     <span className="text-[11px] font-semibold text-emerald-700">
                                         Bu aya eklendi
                                     </span>
                                 </td>
-                                {(mode !== "view" || editingId) && <td className="px-4 py-3.5 text-center text-slate-300">—</td>}
+                                {mode === "delete" && <td className="px-3 py-3.5 text-center text-slate-300">—</td>}
                             </tr>
                         ))}
 
@@ -238,7 +298,7 @@ export function ShiftList() {
                                 key={`deferred-in-${shift.id}`}
                                 className="border-b border-indigo-200 bg-indigo-50/70 text-indigo-950"
                             >
-                                <td className="px-4 py-3.5 font-semibold whitespace-nowrap">
+                                <td className="px-3 py-3.5 font-semibold whitespace-nowrap">
                                     <div className="flex items-center gap-1.5 text-indigo-900">
                                         <CornerDownRight className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
                                         <span>{new Date(shift.date).toLocaleDateString("tr-TR")}</span>
@@ -247,7 +307,7 @@ export function ShiftList() {
                                         Önceki Aydan Yansıtıldı
                                     </div>
                                 </td>
-                                <td className="px-4 py-3.5">
+                                <td className="px-3 py-3.5">
                                     <span
                                         className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
                                             getBranchConfig(shift.branch).badge
@@ -260,19 +320,19 @@ export function ShiftList() {
                                         {shift.branch}
                                     </span>
                                 </td>
-                                <td className="px-4 py-3.5">
+                                <td className="px-3 py-3.5">
                                     <span className="inline-flex items-center justify-center px-2 py-1 rounded-md text-xs font-bold border bg-white text-slate-700 border-indigo-200 whitespace-nowrap">
                                         {shift.level}
                                     </span>
                                 </td>
-                                <td className="px-4 py-3.5 text-indigo-900">{shift.type}</td>
-                                <td className="px-4 py-3.5 text-right font-bold text-indigo-700">
+                                <td className="px-3 py-3.5 text-indigo-900">{shift.type}</td>
+                                <td className="px-3 py-3.5 text-right font-bold text-indigo-700">
                                     +{shift.hours}s
                                 </td>
-                                <td className="px-4 py-3.5 text-right font-bold text-indigo-950">
+                                <td className="px-3 py-3.5 text-right font-bold text-indigo-950">
                                     +{formatCurrency(shift.totalSalary)}
                                 </td>
-                                <td className="px-4 py-3.5 text-center">
+                                <td className="px-3 py-3.5 text-center">
                                     <button
                                         type="button"
                                         onClick={() => handleToggleDefer(shift)}
@@ -283,26 +343,30 @@ export function ShiftList() {
                                         Kendi Ayına Al
                                     </button>
                                 </td>
-                                {(mode !== "view" || editingId) && <td className="px-4 py-3.5 text-center text-slate-300">—</td>}
+                                {mode === "delete" && <td className="px-3 py-3.5 text-center text-slate-300">—</td>}
                             </tr>
                         ))}
 
                         {/* 3. Regular Monthly Shifts */}
                         {!hasAnyRows ? (
                             <tr>
-                                <td colSpan={8} className="px-6 py-8 text-center text-slate-400">
+                                <td colSpan={mode === "delete" ? 8 : 7} className="px-6 py-8 text-center text-slate-400">
                                     {hidePlanned ? "Planlanan mesailer gizlendi." : "Bu ay için kayıt bulunamadı."}
                                 </td>
                             </tr>
                         ) : (
                             sortedShifts.map((shift, index) => {
                                 const isPlanned = shift.status === "planned";
-                                const isHoliday = shift.isHoliday;
+                                const isHoliday = Boolean(shift.isHoliday);
                                 const isDeferredOut = Boolean(shift.deferToNextMonth);
+                                const isInlineEditable = mode === "edit" && !isHoliday;
+                                const dateInputValue = shift.date.includes("T") ? shift.date.slice(0, 10) : shift.date;
 
                                 let rowClass = "border-b border-slate-100 transition-colors ";
 
-                                if (isDeferredOut) {
+                                if (isInlineEditable) {
+                                    rowClass += "bg-amber-50/35 hover:bg-amber-50/70";
+                                } else if (isDeferredOut) {
                                     rowClass += "bg-slate-50/90 hover:bg-slate-100/70 text-slate-500";
                                 } else if (isHoliday) {
                                     rowClass += "bg-amber-50/60 hover:bg-amber-100/50 text-amber-900";
@@ -317,124 +381,123 @@ export function ShiftList() {
 
                                 return (
                                     <tr key={shift.id} className={rowClass}>
-                                        {editingId === shift.id ? (
+                                        {isInlineEditable ? (
+                                            /* DIRECT INLINE EDITING ROW — instant auto-save dropdowns & inputs */
                                             <>
-                                                <td className="px-2 py-4">
-                                                    <Input
+                                                <td className="px-2 py-2.5">
+                                                    <input
                                                         type="date"
-                                                        value={editForm.date}
-                                                        onChange={(e) => setEditForm({ ...editForm, date: e.target.value })}
-                                                        className="h-8 w-32 bg-white text-slate-900 border-slate-300"
+                                                        value={dateInputValue}
+                                                        onChange={(e) => {
+                                                            if (e.target.value) {
+                                                                handleInlineUpdate(shift.id, { date: e.target.value });
+                                                            }
+                                                        }}
+                                                        className="h-8 w-[124px] rounded-md border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
                                                     />
                                                 </td>
-                                                <td className="px-2 py-4">
-                                                    <Select
-                                                        value={editForm.branch}
+                                                <td className="px-2 py-2.5">
+                                                    <select
+                                                        value={shift.branch}
                                                         onChange={(e) =>
-                                                            setEditForm({ ...editForm, branch: e.target.value as Branch })
+                                                            handleInlineUpdate(shift.id, {
+                                                                branch: e.target.value as Branch,
+                                                            })
                                                         }
-                                                        className="h-8 bg-white text-slate-900 border-slate-300"
+                                                        className={inlineSelectClass}
                                                     >
-                                                        <option value="Ümraniye">Ümraniye</option>
-                                                        <option value="Küçükçekmece">Küçükçekmece</option>
-                                                        <option value="Fatih">Fatih</option>
-                                                        <option value="Eğitim">Eğitim</option>
-                                                        <option value="Bakırköy">Bakırköy</option>
-                                                        <option value="Beyoğlu">Beyoğlu</option>
-                                                        <option value="Esenler">Esenler</option>
-                                                        <option value="Esenyurt">Esenyurt</option>
-                                                        <option value="Güngören">Güngören</option>
-                                                        <option value="Tuzla">Tuzla</option>
-                                                        <option value="Pendik">Pendik</option>
-                                                        <option value="Şişli">Şişli</option>
-                                                        <option value="Diğer">Diğer</option>
-                                                        <option value="Resmi Tatil">Resmi Tatil</option>
-                                                    </Select>
+                                                        {BRANCH_OPTIONS.map((b) => (
+                                                            <option key={b} value={b}>
+                                                                {b}
+                                                            </option>
+                                                        ))}
+                                                    </select>
                                                 </td>
-                                                <td className="px-2 py-4">
-                                                    <Select
-                                                        value={editForm.level}
+                                                <td className="px-2 py-2.5">
+                                                    <select
+                                                        value={shift.level}
                                                         onChange={(e) => {
                                                             const newLevel = e.target.value as Level;
                                                             if (newLevel === "Resmi Tatil") {
-                                                                setEditForm({ ...editForm, level: newLevel, hours: 8 });
+                                                                handleInlineUpdate(shift.id, {
+                                                                    level: newLevel,
+                                                                    hours: 8,
+                                                                });
                                                             } else {
-                                                                setEditForm({ ...editForm, level: newLevel });
+                                                                handleInlineUpdate(shift.id, { level: newLevel });
                                                             }
                                                         }}
-                                                        className="h-8 bg-white text-slate-900 border-slate-300"
+                                                        className={inlineSelectClass}
                                                     >
-                                                        <option value="Seviye 1">Seviye 1</option>
-                                                        <option value="Seviye 2">Seviye 2</option>
-                                                        <option value="Seviye 3">Seviye 3</option>
-                                                        <option value="Unity">Unity</option>
-                                                        <option value="Python">Python</option>
-                                                        <option value="Eğitim">Eğitim</option>
-                                                        <option value="Diğer">Diğer</option>
-                                                        <option value="Resmi Tatil">Resmi Tatil</option>
-                                                    </Select>
+                                                        {LEVEL_OPTIONS.map((lvl) => (
+                                                            <option key={lvl} value={lvl}>
+                                                                {lvl}
+                                                            </option>
+                                                        ))}
+                                                    </select>
                                                 </td>
-                                                <td className="px-2 py-4">
-                                                    <Select
-                                                        value={editForm.type}
+                                                <td className="px-2 py-2.5">
+                                                    <select
+                                                        value={shift.type}
                                                         onChange={(e) =>
-                                                            setEditForm({ ...editForm, type: e.target.value as ShiftType })
+                                                            handleInlineUpdate(shift.id, {
+                                                                type: e.target.value as ShiftType,
+                                                            })
                                                         }
-                                                        className="h-8 bg-white text-slate-900 border-slate-300"
+                                                        className={inlineSelectClass}
                                                     >
                                                         <option value="Tek">Tek</option>
                                                         <option value="Çift">Çift</option>
                                                         <option value="Eğitim">Eğitim (404,5 ₺/s)</option>
-                                                    </Select>
+                                                        <option value="Resmi Tatil">Resmi Tatil</option>
+                                                    </select>
                                                 </td>
-                                                <td className="px-2 py-4">
-                                                    <Input
+                                                <td className="px-2 py-2.5 text-right">
+                                                    <input
                                                         type="number"
                                                         step="0.5"
-                                                        value={editForm.hours}
-                                                        onChange={(e) =>
-                                                            setEditForm({ ...editForm, hours: Number(e.target.value) })
+                                                        min="0.5"
+                                                        value={
+                                                            hoursDrafts[shift.id] !== undefined
+                                                                ? hoursDrafts[shift.id]
+                                                                : String(shift.hours)
                                                         }
-                                                        className="h-8 w-16 text-right bg-white text-slate-900 border-slate-300"
+                                                        onChange={(e) => handleHoursInputChange(shift, e.target.value)}
+                                                        onBlur={() => handleHoursInputBlur(shift)}
+                                                        className="h-8 w-16 rounded-md border border-slate-300 bg-white px-2 text-right text-xs font-bold text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
                                                     />
                                                 </td>
-                                                <td className="px-4 py-4 text-right text-slate-400">-</td>
-                                                <td className="px-4 py-4 text-center">
-                                                    <input
-                                                        type="checkbox"
-                                                        checked={Boolean(editForm.deferToNextMonth)}
-                                                        onChange={(e) =>
-                                                            setEditForm({
-                                                                ...editForm,
-                                                                deferToNextMonth: e.target.checked,
-                                                            })
-                                                        }
-                                                        className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-                                                    />
+                                                <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                                                    <div className={`text-xs font-bold ${isDeferredOut ? "text-slate-400 line-through" : "text-slate-900"}`}>
+                                                        {formatCurrency(shift.totalSalary)}
+                                                    </div>
+                                                    {savedId === shift.id && (
+                                                        <div className="text-[10px] font-bold text-emerald-600">
+                                                            Kaydedildi ✓
+                                                        </div>
+                                                    )}
                                                 </td>
-                                                <td className="px-2 py-4 text-center flex justify-center gap-1">
-                                                    <Button
-                                                        size="icon"
-                                                        variant="ghost"
-                                                        className="h-8 w-8 text-emerald-600 hover:bg-emerald-50"
-                                                        onClick={handleSave}
-                                                    >
-                                                        <Check className="w-4 h-4" />
-                                                    </Button>
-                                                    <Button
-                                                        size="icon"
-                                                        variant="ghost"
-                                                        className="h-8 w-8 text-slate-500 hover:bg-slate-100"
-                                                        onClick={() => setEditingId(null)}
-                                                    >
-                                                        <X className="w-4 h-4" />
-                                                    </Button>
+                                                <td className="px-3 py-2.5 text-center">
+                                                    <label className="inline-flex items-center gap-1 cursor-pointer select-none">
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={isDeferredOut}
+                                                            onChange={() => handleToggleDefer(shift)}
+                                                            className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                                                        />
+                                                        {isDeferredOut && (
+                                                            <span className="text-[10px] font-bold text-indigo-700">
+                                                                Aktif
+                                                            </span>
+                                                        )}
+                                                    </label>
                                                 </td>
                                             </>
                                         ) : (
+                                            /* STANDARD VIEW / DELETE ROW */
                                             <>
                                                 <td
-                                                    className={`px-4 py-3.5 font-medium whitespace-nowrap ${
+                                                    className={`px-3 py-3.5 font-medium whitespace-nowrap ${
                                                         isDeferredOut
                                                             ? "text-slate-500"
                                                             : isPlanned
@@ -466,7 +529,7 @@ export function ShiftList() {
                                                         </div>
                                                     )}
                                                 </td>
-                                                <td className="px-4 py-3.5">
+                                                <td className="px-3 py-3.5">
                                                     <span
                                                         className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
                                                             isPlanned || isDeferredOut
@@ -486,7 +549,7 @@ export function ShiftList() {
                                                         {shift.branch}
                                                     </span>
                                                 </td>
-                                                <td className="px-4 py-3.5">
+                                                <td className="px-3 py-3.5">
                                                     <span
                                                         className={`inline-flex items-center justify-center px-2 py-1 rounded-md text-xs font-bold border whitespace-nowrap ${
                                                             isPlanned || isDeferredOut
@@ -497,9 +560,17 @@ export function ShiftList() {
                                                         {shift.level}
                                                     </span>
                                                 </td>
-                                                <td className="px-4 py-3.5">{shift.type}</td>
+                                                <td className="px-3 py-3.5 whitespace-nowrap">
+                                                    {shift.type === "Eğitim" ? (
+                                                        <span className="inline-flex items-center px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-xs font-bold">
+                                                            Eğitim
+                                                        </span>
+                                                    ) : (
+                                                        shift.type
+                                                    )}
+                                                </td>
                                                 <td
-                                                    className={`px-4 py-3.5 text-right font-medium ${
+                                                    className={`px-3 py-3.5 text-right font-medium ${
                                                         isDeferredOut
                                                             ? "text-slate-400 line-through"
                                                             : isPlanned
@@ -510,7 +581,7 @@ export function ShiftList() {
                                                     {shift.hours}s
                                                 </td>
                                                 <td
-                                                    className={`px-4 py-3.5 text-right font-medium ${
+                                                    className={`px-3 py-3.5 text-right font-medium whitespace-nowrap ${
                                                         isDeferredOut
                                                             ? "text-slate-400"
                                                             : isPlanned
@@ -529,7 +600,7 @@ export function ShiftList() {
                                                 </td>
 
                                                 {/* Sonraki Aya Yansıt Checkbox */}
-                                                <td className="px-4 py-3.5 text-center">
+                                                <td className="px-3 py-3.5 text-center">
                                                     {!isHoliday ? (
                                                         <label
                                                             className="inline-flex items-center gap-1.5 cursor-pointer select-none"
@@ -554,23 +625,9 @@ export function ShiftList() {
                                                     )}
                                                 </td>
 
-                                                {/* Actions Column based on Mode */}
-                                                {mode === "edit" && (
-                                                    <td className="px-4 py-3.5 text-center">
-                                                        {!shift.isHoliday && (
-                                                            <Button
-                                                                size="icon"
-                                                                variant="ghost"
-                                                                className="h-8 w-8 text-amber-600 hover:bg-amber-50"
-                                                                onClick={() => handleEditClick(shift)}
-                                                            >
-                                                                <Edit2 className="w-4 h-4" />
-                                                            </Button>
-                                                        )}
-                                                    </td>
-                                                )}
+                                                {/* Delete Button */}
                                                 {mode === "delete" && (
-                                                    <td className="px-4 py-3.5 text-center">
+                                                    <td className="px-3 py-3.5 text-center">
                                                         {!shift.isHoliday && (
                                                             <Button
                                                                 size="icon"
